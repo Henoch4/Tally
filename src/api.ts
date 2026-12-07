@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+/* ------------------------------- API types ------------------------------- */
+
+export type SizeBand = "dust" | "small" | "medium" | "large" | "whale";
+export type Horizon = "scalp" | "swing" | "long";
+export type CallStatus = "open" | "target" | "invalidated" | "closed";
+
+export interface Call {
+  id: string;
+  authorId: string;
+  tokenMint: string;
+  tokenSymbol: string;
+  tokenName: string;
+  entryPriceUsd: number;
+  entryAt: number;
+  sizeBand: SizeBand;
+  horizon: Horizon;
+  thesis: string;
+  invalidationPriceUsd: number;
+  targetPriceUsd: number | null;
+  visibility: "public" | "circle" | "private";
+  circleId: string | null;
+  paidPromotion: boolean;
+  promotionNote: string | null;
+  status: CallStatus;
+  currentPriceUsd: number;
+  exitedAt: number | null;
+  reducedPct: number;
+  liquidityUsd: number;
+  exitPriceUsd: number | null;
+  closedAt: number | null;
+  endorsements: number;
+  createdAt: number;
+}
+
+export interface Warning {
+  severity: "block" | "warn" | "info";
+  text: string;
+}
+
+export interface PreTrade {
+  buyEnabled: boolean;
+  blockedReason: string | null;
+  delayMinutesRemaining: number;
+  callerHolds: boolean;
+  callerSizeBand: SizeBand;
+  callerExitedAt: number | null;
+  callerReducedPct: number;
+  liquidityUsd: number;
+  estimatedSlippageBps: number;
+  warnings: Warning[];
+}
+
+export interface ScoredCall {
+  call: Call;
+  pnlPct: number;
+  weight: number;
+  decay: number;
+}
+
+export interface Record {
+  eligibleCalls: number;
+  hits: number;
+  misses: number;
+  hitRate: number | null;
+  avgWinPct: number | null;
+  avgLossPct: number | null;
+  maxDrawdownPct: number;
+  medianHoldHours: number | null;
+  score: number | null;
+  sampleSufficient: boolean;
+  excluded: { dust: number; illiquid: number; open: number };
+  bestCalls: ScoredCall[];
+  worstCalls: ScoredCall[];
+}
+
+export interface CallView {
+  call: Call;
+  author: { id: string; handle: string; displayName: string; verified: boolean };
+  authorRecord: Record;
+  circle: { id: string; slug: string; name: string } | null;
+  pretrade: PreTrade;
+  canView: boolean;
+  score?: number;
+  reasons?: string[];
+}
+
+export interface Update {
+  id: string;
+  callId: string;
+  kind: string;
+  message: string;
+  priceAt: number | null;
+  auto: boolean;
+  createdAt: number;
+}
+
+export interface Alpha {
+  tokenMint: string;
+  tokenSymbol: string;
+  memberCount: number;
+  callIds: string[];
+  members: { identityId: string; handle: string; calledAt: number }[];
+  firstCallAt: number;
+  lastCallAt: number;
+  windowHours: number;
+}
+
+export interface Circle {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  ownerId: string;
+  visibility: string;
+  memberCap: number;
+  paid: boolean;
+  priceUsd: number;
+  memberCount?: number;
+  record?: Record;
+  openCalls?: number;
+}
+
+export interface Packet {
+  id: string;
+  creatorId: string;
+  circleId: string | null;
+  kind: "equal" | "random" | "first-n" | "quiz" | "call";
+  title: string;
+  tokenSymbol: string;
+  totalAmount: number;
+  slots: number;
+  claimedCount: number;
+  rules: { question?: string; answer?: string; minAccountAgeHours?: number };
+  expiresAt: number;
+  circle: { slug: string; name: string } | null;
+  creatorHandle: string;
+  creatorRecord: Record | null;
+  slotsLeft: number;
+  claimable: boolean;
+  claimReason: string | null;
+  perSlot: number;
+}
+
+export interface Profile {
+  id: string;
+  handle: string;
+  displayName: string;
+  bio: string;
+  createdAt: number;
+  verified: boolean;
+  socialHandle: string | null;
+  followers: number;
+  record: Record;
+  wallets: { address: string; masked: boolean; verified: boolean; isPrimary: boolean; outflowFlagged: boolean }[];
+}
+
+export interface Me {
+  id: string;
+  handle: string;
+  displayName: string;
+  verified: boolean;
+  record: Record;
+}
+
+export interface Bootstrap {
+  me: Profile;
+  identities: { id: string; handle: string; displayName: string; verified: boolean }[];
+  circles: Circle[];
+  follows: { followerId: string; followeeId: string; mirrorAlerts: boolean }[];
+  serverTime: number;
+}
+
+/* ------------------------------ fetch layer ------------------------------ */
+
+async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: "same-origin",
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  });
+  const text = await res.text();
+  const body = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    const message = body?.error ?? `request failed (${res.status})`;
+    throw new Error(message);
+  }
+  return body as T;
+}
+
+export const api = {
+  bootstrap: () => jsonFetch<Bootstrap>("/api/bootstrap"),
+  switchUser: (handle: string) =>
+    jsonFetch<{ me: Profile }>("/api/session", { method: "POST", body: JSON.stringify({ handle }) }),
+  feed: () => jsonFetch<{ items: CallView[]; alpha: Alpha[]; stats: any }>("/api/feed"),
+  call: (id: string) => jsonFetch<CallView & { updates: Update[] }>(`/api/calls/${id}`),
+  circles: () => jsonFetch<{ items: Circle[] }>("/api/circles"),
+  circle: (slug: string) =>
+    jsonFetch<{
+      circle: Circle;
+      members: { identityId: string; handle: string; displayName: string; role: string }[];
+      calls: CallView[];
+      alpha: Alpha[];
+      leaderboard: {
+        identityId: string;
+        handle: string;
+        displayName: string;
+        role: string;
+        score: number | null;
+        hitRate: number | null;
+        eligibleCalls: number;
+        sampleSufficient: boolean;
+      }[];
+      record: Record;
+      isMember: boolean;
+    }>(`/api/circles/${slug}`),
+  packets: () => jsonFetch<{ items: Packet[]; myClaims: any[] }>("/api/packets"),
+  claim: (id: string, answer?: string) =>
+    jsonFetch<{ claimed: number }>(`/api/packets/${id}/claim`, {
+      method: "POST",
+      body: JSON.stringify({ answer }),
+    }),
+  profile: (handle: string) =>
+    jsonFetch<{ profile: Profile; record: Record; calls: CallView[]; isFollowing: boolean; isSelf: boolean }>(
+      `/api/profiles/${handle}`,
+    ),
+  follow: (handle: string, following: boolean) =>
+    jsonFetch<{ following: boolean }>("/api/follow", {
+      method: "POST",
+      body: JSON.stringify({ handle, following }),
+    }),
+  refreshPrices: () =>
+    jsonFetch<{ updated: number; resolved: number; degraded: boolean; requested: number }>(
+      "/api/prices/refresh",
+      { method: "POST" },
+    ),
+  quote: (callId: string, usd: number) =>
+    jsonFetch<any>(`/api/quote?callId=${callId}&usd=${usd}`),
+};
+
+/* --------------------------------- hooks --------------------------------- */
+
+export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const alive = useRef(true);
+
+  const run = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    fn()
+      .then((result) => {
+        if (alive.current) setData(result);
+      })
+      .catch((err) => {
+        if (alive.current) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (alive.current) setLoading(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+
+  useEffect(() => {
+    alive.current = true;
+    run();
+    return () => {
+      alive.current = false;
+    };
+  }, [run]);
+
+  return { data, error, loading, reload: run, setData };
+}
+
+/* ------------------------------ formatting ------------------------------- */
+
+export function usd(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  if (value === 0) return "$0";
+  const abs = Math.abs(value);
+  if (abs >= 1000) return `$${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  if (abs >= 1) return `$${value.toFixed(2)}`;
+  if (abs >= 0.01) return `$${value.toFixed(4)}`;
+  return `$${value.toPrecision(3)}`;
+}
+
+export function pct(value: number | null | undefined, digits = 1): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
+}
+
+export function compact(value: number): string {
+  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(1)}B`;
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}k`;
+  return `$${value.toFixed(0)}`;
+}
+
+export function timeAgo(ts: number, now = Date.now()): string {
+  const diff = Math.max(0, now - ts);
+  const m = Math.floor(diff / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `${d}d ago`;
+  return `${Math.floor(d / 30)}mo ago`;
+}
+
+export function remaining(ts: number, now = Date.now()): string {
+  const diff = ts - now;
+  if (diff <= 0) return "expired";
+  const h = Math.floor(diff / 3_600_000);
+  if (h < 1) return `${Math.max(1, Math.floor(diff / 60_000))}m left`;
+  if (h < 48) return `${h}h left`;
+  return `${Math.floor(h / 24)}d left`;
+}
+
+export const SIZE_ORDER: SizeBand[] = ["dust", "small", "medium", "large", "whale"];

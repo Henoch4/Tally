@@ -1,0 +1,406 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type {
+  Call,
+  CallUpdate,
+  Circle,
+  CircleMember,
+  Follow,
+  Identity,
+  LinkedWallet,
+  Packet,
+  PacketClaim,
+} from "./domain/types.ts";
+
+const DB_PATH = process.env.TALLY_DB ?? join(import.meta.dir, "..", "data", "tally.db");
+
+mkdirSync(dirname(DB_PATH), { recursive: true });
+
+export const db = new Database(DB_PATH, { create: true });
+db.exec("PRAGMA journal_mode = WAL;");
+db.exec("PRAGMA foreign_keys = ON;");
+
+export function migrate(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS identities (
+      id TEXT PRIMARY KEY,
+      handle TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      bio TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      verified INTEGER NOT NULL DEFAULT 0,
+      social_handle TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS wallets (
+      id TEXT PRIMARY KEY,
+      identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+      address TEXT NOT NULL UNIQUE,
+      verified_at INTEGER,
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      outflow_flag_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS circles (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      owner_id TEXT NOT NULL REFERENCES identities(id),
+      visibility TEXT NOT NULL DEFAULT 'public',
+      member_cap INTEGER NOT NULL DEFAULT 150,
+      paid INTEGER NOT NULL DEFAULT 0,
+      price_usd REAL NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS circle_members (
+      circle_id TEXT NOT NULL REFERENCES circles(id) ON DELETE CASCADE,
+      identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'member',
+      joined_at INTEGER NOT NULL,
+      PRIMARY KEY (circle_id, identity_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS calls (
+      id TEXT PRIMARY KEY,
+      author_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+      token_mint TEXT NOT NULL,
+      token_symbol TEXT NOT NULL,
+      token_name TEXT NOT NULL,
+      entry_price_usd REAL NOT NULL,
+      entry_at INTEGER NOT NULL,
+      size_band TEXT NOT NULL,
+      horizon TEXT NOT NULL,
+      thesis TEXT NOT NULL,
+      invalidation_price_usd REAL NOT NULL,
+      target_price_usd REAL,
+      visibility TEXT NOT NULL DEFAULT 'public',
+      circle_id TEXT REFERENCES circles(id) ON DELETE SET NULL,
+      paid_promotion INTEGER NOT NULL DEFAULT 0,
+      promotion_note TEXT,
+      status TEXT NOT NULL DEFAULT 'open',
+      current_price_usd REAL NOT NULL,
+      exited_at INTEGER,
+      reduced_pct REAL NOT NULL DEFAULT 0,
+      liquidity_usd REAL NOT NULL DEFAULT 0,
+      exit_price_usd REAL,
+      closed_at INTEGER,
+      endorsements INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS calls_author ON calls(author_id);
+    CREATE INDEX IF NOT EXISTS calls_circle ON calls(circle_id);
+    CREATE INDEX IF NOT EXISTS calls_token ON calls(token_mint);
+
+    CREATE TABLE IF NOT EXISTS call_updates (
+      id TEXT PRIMARY KEY,
+      call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      message TEXT NOT NULL,
+      price_at REAL,
+      auto INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS updates_call ON call_updates(call_id);
+
+    CREATE TABLE IF NOT EXISTS packets (
+      id TEXT PRIMARY KEY,
+      creator_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+      circle_id TEXT REFERENCES circles(id) ON DELETE SET NULL,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      token_symbol TEXT NOT NULL,
+      total_amount REAL NOT NULL,
+      slots INTEGER NOT NULL,
+      claimed_count INTEGER NOT NULL DEFAULT 0,
+      rules TEXT NOT NULL DEFAULT '{}',
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS packet_claims (
+      id TEXT PRIMARY KEY,
+      packet_id TEXT NOT NULL REFERENCES packets(id) ON DELETE CASCADE,
+      identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+      amount REAL NOT NULL,
+      simulated INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS claims_packet ON packet_claims(packet_id);
+
+    CREATE TABLE IF NOT EXISTS wallet_nonces (
+      address TEXT PRIMARY KEY,
+      nonce TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS follows (
+      follower_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+      followee_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+      mirror_alerts INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (follower_id, followee_id)
+    );
+  `);
+}
+
+migrate();
+
+/* ------------------------------ mappers ------------------------------ */
+
+const bool = (v: unknown) => v === 1 || v === true;
+
+function toIdentity(r: any): Identity {
+  return {
+    id: r.id,
+    handle: r.handle,
+    displayName: r.display_name,
+    bio: r.bio,
+    createdAt: r.created_at,
+    verified: bool(r.verified),
+    socialHandle: r.social_handle ?? null,
+  };
+}
+
+function toWallet(r: any): LinkedWallet {
+  return {
+    id: r.id,
+    identityId: r.identity_id,
+    address: r.address,
+    verifiedAt: r.verified_at ?? null,
+    isPrimary: bool(r.is_primary),
+    outflowFlagAt: r.outflow_flag_at ?? null,
+  };
+}
+
+function toCall(r: any): Call {
+  return {
+    id: r.id,
+    authorId: r.author_id,
+    tokenMint: r.token_mint,
+    tokenSymbol: r.token_symbol,
+    tokenName: r.token_name,
+    entryPriceUsd: r.entry_price_usd,
+    entryAt: r.entry_at,
+    sizeBand: r.size_band,
+    horizon: r.horizon,
+    thesis: r.thesis,
+    invalidationPriceUsd: r.invalidation_price_usd,
+    targetPriceUsd: r.target_price_usd ?? null,
+    visibility: r.visibility,
+    circleId: r.circle_id ?? null,
+    paidPromotion: bool(r.paid_promotion),
+    promotionNote: r.promotion_note ?? null,
+    status: r.status,
+    currentPriceUsd: r.current_price_usd,
+    exitedAt: r.exited_at ?? null,
+    reducedPct: r.reduced_pct ?? 0,
+    liquidityUsd: r.liquidity_usd ?? 0,
+    exitPriceUsd: r.exit_price_usd ?? null,
+    closedAt: r.closed_at ?? null,
+    endorsements: r.endorsements ?? 0,
+    createdAt: r.created_at,
+  };
+}
+
+function toUpdate(r: any): CallUpdate {
+  return {
+    id: r.id,
+    callId: r.call_id,
+    kind: r.kind,
+    message: r.message,
+    priceAt: r.price_at ?? null,
+    auto: bool(r.auto),
+    createdAt: r.created_at,
+  };
+}
+
+function toCircle(r: any): Circle {
+  return {
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    description: r.description,
+    ownerId: r.owner_id,
+    visibility: r.visibility,
+    memberCap: r.member_cap,
+    paid: bool(r.paid),
+    priceUsd: r.price_usd,
+    createdAt: r.created_at,
+  };
+}
+
+function toMember(r: any): CircleMember {
+  return {
+    circleId: r.circle_id,
+    identityId: r.identity_id,
+    role: r.role,
+    joinedAt: r.joined_at,
+  };
+}
+
+function toPacket(r: any): Packet {
+  return {
+    id: r.id,
+    creatorId: r.creator_id,
+    circleId: r.circle_id ?? null,
+    kind: r.kind,
+    title: r.title,
+    tokenSymbol: r.token_symbol,
+    totalAmount: r.total_amount,
+    slots: r.slots,
+    claimedCount: r.claimed_count,
+    rules: JSON.parse(r.rules || "{}"),
+    expiresAt: r.expires_at,
+    createdAt: r.created_at,
+  };
+}
+
+function toClaim(r: any): PacketClaim {
+  return {
+    id: r.id,
+    packetId: r.packet_id,
+    identityId: r.identity_id,
+    amount: r.amount,
+    simulated: bool(r.simulated),
+    createdAt: r.created_at,
+  };
+}
+
+/* ------------------------------ queries ------------------------------ */
+
+export const q = {
+  identities: (): Identity[] => db.query("SELECT * FROM identities ORDER BY created_at").all().map(toIdentity),
+  identity: (id: string): Identity | null => {
+    const r = db.query("SELECT * FROM identities WHERE id = ?").get(id);
+    return r ? toIdentity(r) : null;
+  },
+  identityByHandle: (handle: string): Identity | null => {
+    const r = db.query("SELECT * FROM identities WHERE handle = ?").get(handle);
+    return r ? toIdentity(r) : null;
+  },
+
+  wallets: (identityId: string): LinkedWallet[] =>
+    db.query("SELECT * FROM wallets WHERE identity_id = ? ORDER BY is_primary DESC").all(identityId).map(toWallet),
+  walletByAddress: (address: string): LinkedWallet | null => {
+    const r = db.query("SELECT * FROM wallets WHERE address = ?").get(address);
+    return r ? toWallet(r) : null;
+  },
+
+  calls: (): Call[] => db.query("SELECT * FROM calls ORDER BY entry_at DESC").all().map(toCall),
+  call: (id: string): Call | null => {
+    const r = db.query("SELECT * FROM calls WHERE id = ?").get(id);
+    return r ? toCall(r) : null;
+  },
+  callsByAuthor: (authorId: string): Call[] =>
+    db.query("SELECT * FROM calls WHERE author_id = ? ORDER BY entry_at DESC").all(authorId).map(toCall),
+  callsByCircle: (circleId: string): Call[] =>
+    db.query("SELECT * FROM calls WHERE circle_id = ? ORDER BY entry_at DESC").all(circleId).map(toCall),
+  publicCalls: (): Call[] =>
+    db.query("SELECT * FROM calls WHERE visibility = 'public' ORDER BY entry_at DESC").all().map(toCall),
+  openCalls: (): Call[] => db.query("SELECT * FROM calls WHERE status = 'open'").all().map(toCall),
+
+  updates: (callId: string): CallUpdate[] =>
+    db.query("SELECT * FROM call_updates WHERE call_id = ? ORDER BY created_at").all(callId).map(toUpdate),
+
+  circles: (): Circle[] => db.query("SELECT * FROM circles ORDER BY created_at").all().map(toCircle),
+  circle: (id: string): Circle | null => {
+    const r = db.query("SELECT * FROM circles WHERE id = ?").get(id);
+    return r ? toCircle(r) : null;
+  },
+  circleBySlug: (slug: string): Circle | null => {
+    const r = db.query("SELECT * FROM circles WHERE slug = ?").get(slug);
+    return r ? toCircle(r) : null;
+  },
+  members: (circleId: string): CircleMember[] =>
+    db.query("SELECT * FROM circle_members WHERE circle_id = ? ORDER BY joined_at").all(circleId).map(toMember),
+  circlesFor: (identityId: string): CircleMember[] =>
+    db.query("SELECT * FROM circle_members WHERE identity_id = ?").all(identityId).map(toMember),
+
+  packets: (): Packet[] => db.query("SELECT * FROM packets ORDER BY created_at DESC").all().map(toPacket),
+  packet: (id: string): Packet | null => {
+    const r = db.query("SELECT * FROM packets WHERE id = ?").get(id);
+    return r ? toPacket(r) : null;
+  },
+  claims: (packetId: string): PacketClaim[] =>
+    db.query("SELECT * FROM packet_claims WHERE packet_id = ? ORDER BY created_at").all(packetId).map(toClaim),
+  claimsBy: (identityId: string): PacketClaim[] =>
+    db.query("SELECT * FROM packet_claims WHERE identity_id = ?").all(identityId).map(toClaim),
+
+  follows: (identityId: string): Follow[] =>
+    db
+      .query("SELECT * FROM follows WHERE follower_id = ?")
+      .all(identityId)
+      .map((r: any) => ({
+        followerId: r.follower_id,
+        followeeId: r.followee_id,
+        mirrorAlerts: bool(r.mirror_alerts),
+        createdAt: r.created_at,
+      })),
+  followersCount: (identityId: string): number =>
+    (db.query("SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?").get(identityId) as any).n,
+};
+
+export const cmd = {
+  insertIdentity: db.prepare(
+    `INSERT INTO identities (id, handle, display_name, bio, created_at, verified, social_handle)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ),
+  insertWallet: db.prepare(
+    `INSERT INTO wallets (id, identity_id, address, verified_at, is_primary, outflow_flag_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ),
+  insertCircle: db.prepare(
+    `INSERT INTO circles (id, slug, name, description, owner_id, visibility, member_cap, paid, price_usd, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ),
+  insertMember: db.prepare(
+    `INSERT INTO circle_members (circle_id, identity_id, role, joined_at) VALUES (?, ?, ?, ?)`,
+  ),
+  insertCall: db.prepare(
+    `INSERT INTO calls (id, author_id, token_mint, token_symbol, token_name, entry_price_usd, entry_at,
+       size_band, horizon, thesis, invalidation_price_usd, target_price_usd, visibility, circle_id,
+       paid_promotion, promotion_note, status, current_price_usd, exited_at, reduced_pct, liquidity_usd,
+       exit_price_usd, closed_at, endorsements, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ),
+  insertUpdate: db.prepare(
+    `INSERT INTO call_updates (id, call_id, kind, message, price_at, auto, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ),
+  insertPacket: db.prepare(
+    `INSERT INTO packets (id, creator_id, circle_id, kind, title, token_symbol, total_amount, slots,
+       claimed_count, rules, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ),
+  insertClaim: db.prepare(
+    `INSERT INTO packet_claims (id, packet_id, identity_id, amount, simulated, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+  ),
+  insertFollow: db.prepare(
+    `INSERT OR REPLACE INTO follows (follower_id, followee_id, mirror_alerts, created_at) VALUES (?, ?, ?, ?)`,
+  ),
+  deleteFollow: db.prepare(`DELETE FROM follows WHERE follower_id = ? AND followee_id = ?`),
+  claimSlot: db.prepare(`UPDATE packets SET claimed_count = claimed_count + 1 WHERE id = ?`),
+  setCallPrice: db.prepare(`UPDATE calls SET current_price_usd = ? WHERE id = ?`),
+  resolveCall: db.prepare(
+    `UPDATE calls SET status = ?, exit_price_usd = ?, closed_at = ?, current_price_usd = ? WHERE id = ?`,
+  ),
+  clearAll: db.prepare(`DELETE FROM packet_claims`),
+};
+
+export function wipe(): void {
+  db.exec(`
+    DELETE FROM packet_claims;
+    DELETE FROM packets;
+    DELETE FROM call_updates;
+    DELETE FROM calls;
+    DELETE FROM circle_members;
+    DELETE FROM circles;
+    DELETE FROM follows;
+    DELETE FROM wallets;
+    DELETE FROM identities;
+  `);
+}
+
+export { toCall, toIdentity, toCircle, toPacket };

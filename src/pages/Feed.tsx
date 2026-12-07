@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, useAsync, type Alpha, type CallView } from "../api.ts";
+import { useApp } from "../App.tsx";
+import CallCard from "../components/CallCard.tsx";
+import { Card, Empty, Pill, SectionTitle, Spinner } from "../components/ui.tsx";
+
+type Filter = "all" | "open" | "wrong";
+
+export default function Feed() {
+  const { data, loading, error, reload } = useAsync(() => api.feed(), []);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [priceNote, setPriceNote] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRefreshing(true);
+    api
+      .refreshPrices()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.degraded) setPriceNote("price feed unavailable — showing seeded prices");
+        else if (res.resolved > 0) {
+          setPriceNote(`${res.updated} prices live · ${res.resolved} call${res.resolved === 1 ? "" : "s"} auto-resolved`);
+          reload();
+        } else setPriceNote(`${res.updated} of ${res.requested} prices live`);
+      })
+      .catch(() => {
+        if (!cancelled) setPriceNote("price feed offline — seeded prices stand");
+      })
+      .finally(() => !cancelled && setRefreshing(false));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const items = data?.items ?? [];
+  const shown = useMemo(() => {
+    if (filter === "open") return items.filter((i) => i.call.status === "open");
+    if (filter === "wrong") return items.filter((i) => i.call.status === "invalidated");
+    return items;
+  }, [items, filter]);
+
+  const counts = {
+    all: items.length,
+    open: items.filter((i) => i.call.status === "open").length,
+    wrong: items.filter((i) => i.call.status === "invalidated").length,
+  };
+
+  return (
+    <div className="mx-auto max-w-[1080px]">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-ink">Calls</h1>
+          <p className="mt-1 max-w-xl text-[12.5px] leading-relaxed text-muted">
+            Ranked by verified record, not engagement. Every call carries a thesis, a horizon and an
+            invalidation — and every exit is disclosed whether the poster likes it or not.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {priceNote && (
+            <span className="text-[11px] text-faint">
+              {refreshing && <span className="mr-1 inline-block h-2 w-2 animate-pulse rounded-full bg-accent" />}
+              {priceNote}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <div className="mt-4 flex items-center gap-1 border-b border-line pb-3">
+        {(
+          [
+            ["all", "All"],
+            ["open", "Open"],
+            ["wrong", "Wrong"],
+          ] as [Filter, string][]
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setFilter(key)}
+            className={`rounded-md px-2.5 py-1 text-[12.5px] transition-colors focus-ring ${
+              filter === key ? "bg-white/[0.06] font-medium text-ink" : "text-muted hover:text-ink"
+            }`}
+          >
+            {label}
+            <span className="num ml-1.5 text-[11px] text-faint">{counts[key]}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Wrong calls are not buried: they get a standing summary line. */}
+      {filter === "all" && counts.wrong > 0 && (
+        <p className="mt-3 text-[11.5px] text-faint">
+          {counts.wrong} of these calls hit invalidation and remain in the feed, scored as losses.
+        </p>
+      )}
+
+      <div className="mt-4 grid gap-6 lg:grid-cols-[minmax(0,1fr)_268px]">
+        <div className="min-w-0 space-y-3">
+          {loading && <Spinner label="Loading calls" />}
+          {error && (
+            <div className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-[12.5px] text-danger">{error}</div>
+          )}
+          {!loading && shown.length === 0 && (
+            <Empty
+              title="Nothing here"
+              body="No calls match this filter. The feed never pads itself with engagement bait to fill space."
+            />
+          )}
+          {shown.map((item) => (
+            <CallCard key={item.call.id} item={item} showReasons />
+          ))}
+        </div>
+
+        <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+          <AlphaPanel alpha={data?.alpha ?? []} />
+          <Card className="p-3.5">
+            <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Ranking</div>
+            <ul className="mt-2 space-y-1.5 text-[11.5px] leading-relaxed text-muted">
+              <li className="flex justify-between gap-3">
+                <span>Track record</span> <span className="num text-ink">55%</span>
+              </li>
+              <li className="flex justify-between gap-3">
+                <span>Freshness</span> <span className="num text-ink">25%</span>
+              </li>
+              <li className="flex justify-between gap-3">
+                <span>Circle endorsements</span> <span className="num text-ink">15%</span>
+              </li>
+              <li className="flex justify-between gap-3">
+                <span>Circle Alpha</span> <span className="num text-ink">5%</span>
+              </li>
+            </ul>
+            <p className="mt-2.5 border-t border-line-soft pt-2.5 text-[11px] leading-relaxed text-faint">
+              Likes and follower counts are deliberately absent from the ranking vector. Expand “why this is
+              here” on any call to audit its position.
+            </p>
+          </Card>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function AlphaPanel({ alpha }: { alpha: Alpha[] }) {
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center justify-between border-b border-line-soft px-3.5 py-2.5">
+        <span className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Circle Alpha</span>
+        <Pill tone="accent">CONSENSUS</Pill>
+      </div>
+      <div className="divide-y divide-line-soft">
+        {alpha.length === 0 && (
+          <p className="px-3.5 py-4 text-[11.5px] leading-relaxed text-faint">
+            No consensus signals. This fires only when three or more <em>distinct</em> members call the same
+            token inside a 72-hour window.
+          </p>
+        )}
+        {alpha.map((signal) => (
+          <div key={signal.tokenMint} className="px-3.5 py-3">
+            <div className="flex items-baseline justify-between">
+              <span className="num text-[13px] font-semibold text-ink">{signal.tokenSymbol}</span>
+              <span className="num text-[11px] text-accent">{signal.memberCount} members</span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-1.5 gap-y-1">
+              {signal.members.map((m) => (
+                <Link key={m.identityId} to={`/u/${m.handle}`} className="text-[11px] text-muted hover:text-ink">
+                  @{m.handle}
+                </Link>
+              ))}
+            </div>
+            <p className="mt-1 text-[10.5px] text-faint">within {signal.windowHours}h · one call per member</p>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}

@@ -1,0 +1,131 @@
+import { Link, useParams } from "react-router-dom";
+import { api, pct, useAsync } from "../api.ts";
+import CallCard from "../components/CallCard.tsx";
+import { Card, Empty, Pill, ScoreBadge, SectionTitle, Spinner, Stat } from "../components/ui.tsx";
+
+export default function CircleDetail() {
+  const { slug } = useParams();
+  const { data, loading, error } = useAsync(() => api.circle(slug!), [slug]);
+
+  if (loading) return <Spinner label="Loading circle" />;
+  if (error || !data) {
+    return <div className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-[12.5px] text-danger">{error}</div>;
+  }
+
+  const { circle, members, calls, alpha, leaderboard, record, isMember } = data;
+
+  return (
+    <div className="mx-auto max-w-[1080px]">
+      <Link to="/circles" className="text-[11.5px] text-faint hover:text-muted">
+        ← circles
+      </Link>
+
+      <header className="mt-3 border-b border-line pb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-ink">{circle.name}</h1>
+          {circle.paid && <Pill tone="warn">PAID ${circle.priceUsd}/MO</Pill>}
+          {isMember ? <Pill tone="accent">MEMBER</Pill> : <Pill>NOT A MEMBER</Pill>}
+          <ScoreBadge record={record} />
+        </div>
+        <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-muted">{circle.description}</p>
+        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[11.5px] text-faint">
+          <span>
+            <span className="num text-muted">{members.length}</span> / {circle.memberCap} members
+          </span>
+          <span>
+            <span className="num text-muted">{record.eligibleCalls}</span> scored calls
+          </span>
+          <span>
+            hit rate <span className="num text-muted">{record.hitRate == null ? "—" : `${(record.hitRate * 100).toFixed(0)}%`}</span>
+          </span>
+        </div>
+      </header>
+
+      {alpha.length > 0 && (
+        <div className="mt-4 rounded-xl border border-accent/25 bg-accent/[0.06] px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+            <span className="text-[11px] font-medium uppercase tracking-[0.09em] text-accent">Circle Alpha</span>
+          </div>
+          {alpha.map((signal) => (
+            <div key={signal.tokenMint} className="mt-2">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="num text-[14px] font-semibold text-ink">{signal.tokenSymbol}</span>
+                <span className="text-[12px] text-accent">
+                  {signal.memberCount} distinct members called it inside {signal.windowHours}h
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1">
+                {signal.members.map((m) => (
+                  <Link key={m.identityId} to={`/u/${m.handle}`} className="text-[11.5px] text-muted hover:text-ink">
+                    @{m.handle}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ))}
+          <p className="mt-1.5 text-[10.5px] text-faint">
+            One call per member counts. Repeated posts from a single person cannot manufacture consensus.
+          </p>
+        </div>
+      )}
+
+      <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_276px]">
+        <div className="min-w-0 space-y-3">
+          <SectionTitle>Circle feed</SectionTitle>
+          {calls.length === 0 && (
+            <Empty title="Quiet in here" body="No calls have been posted to this circle yet." />
+          )}
+          {calls.map((item) => (
+            <CallCard key={item.call.id} item={item} />
+          ))}
+        </div>
+
+        <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+          <Card className="overflow-hidden">
+            <div className="border-b border-line-soft px-3.5 py-2.5 text-[10px] font-medium uppercase tracking-[0.09em] text-faint">
+              Internal leaderboard
+            </div>
+            <div className="divide-y divide-line-soft">
+              {leaderboard.map((m, i) => (
+                <Link
+                  key={m.identityId}
+                  to={`/u/${m.handle}`}
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 hover:bg-white/[0.025]"
+                >
+                  <span className="num w-4 text-[11px] text-faint">{i + 1}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[12.5px] text-ink">@{m.handle}</span>
+                      {m.role !== "member" && <span className="text-[9.5px] uppercase tracking-wide text-faint">{m.role}</span>}
+                    </div>
+                    <div className="text-[10.5px] text-faint">
+                      {m.sampleSufficient ? `${m.eligibleCalls} scored · ${((m.hitRate ?? 0) * 100).toFixed(0)}% hit` : "unproven"}
+                    </div>
+                  </div>
+                  <span className={`num text-[12px] ${m.score == null ? "text-faint" : m.score >= 55 ? "text-accent" : m.score >= 45 ? "text-muted" : "text-danger"}`}>
+                    {m.score == null ? "—" : m.score.toFixed(0)}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </Card>
+
+          <Card className="p-3.5">
+            <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Circle record</div>
+            <div className="mt-2.5 grid grid-cols-2 gap-3">
+              <Stat
+                label="Hit rate"
+                value={record.hitRate == null ? "—" : `${(record.hitRate * 100).toFixed(0)}%`}
+                sub={`${record.hits}W / ${record.misses}L`}
+              />
+              <Stat label="Drawdown" value={`${record.maxDrawdownPct.toFixed(0)}%`} tone="danger" />
+              <Stat label="Avg win" value={record.avgWinPct == null ? "—" : pct(record.avgWinPct, 0)} tone="accent" />
+              <Stat label="Avg loss" value={record.avgLossPct == null ? "—" : pct(-record.avgLossPct, 0)} tone="danger" />
+            </div>
+          </Card>
+        </aside>
+      </div>
+    </div>
+  );
+}
