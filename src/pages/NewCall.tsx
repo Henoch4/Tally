@@ -41,7 +41,8 @@ export default function NewCall() {
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const myCircles = boot.circles;
+  // Only circles you belong to: the API rejects posting into anyone else's.
+  const myCircles = boot.circles.filter((circle) => boot.myCircleIds?.includes(circle.id));
 
   const set = (key: keyof typeof form, value: any) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -65,7 +66,7 @@ export default function NewCall() {
           invalidationPriceUsd: Number(form.invalidationPriceUsd),
           targetPriceUsd: form.targetPriceUsd ? Number(form.targetPriceUsd) : null,
           liquidityUsd: Number(form.liquidityUsd),
-          circleId: form.visibility === "circle" ? form.circleId || null : null,
+          circleId: form.circleId || null,
         }),
       });
       const body = await res.json();
@@ -229,18 +230,19 @@ export default function NewCall() {
                 <option value="private">Private (only me)</option>
               </select>
             </Field>
-            {form.visibility === "circle" && (
-              <Field label="Circle" hint="circle-only calls must name one">
-                <select value={form.circleId} onChange={(e) => set("circleId", e.target.value)} className="input">
-                  <option value="">Select a circle…</option>
-                  {myCircles.map((circle) => (
-                    <option key={circle.id} value={circle.id}>
-                      {circle.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
+            <Field
+              label="Circle"
+              hint={form.visibility === "circle" ? "required for circle-only calls" : "optional — counts toward that circle's consensus"}
+            >
+              <select value={form.circleId} onChange={(e) => set("circleId", e.target.value)} className="input">
+                <option value="">No circle</option>
+                {myCircles.map((circle) => (
+                  <option key={circle.id} value={circle.id}>
+                    {circle.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </div>
 
           <label className="mt-3 flex items-start gap-2.5 rounded-lg border border-line bg-white/[0.02] px-3 py-2.5">

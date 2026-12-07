@@ -386,3 +386,115 @@ describe("feed ranking", () => {
     expect(ranked[0]!.reasons.join(" ")).toContain("No track record");
   });
 });
+
+/**
+ * REGRESSIONS. Each of these corresponds to a defect found in review.
+ * They exist so the same bug cannot quietly come back.
+ */
+describe("regressions from review", () => {
+  test("an unknown size band cannot poison the score with NaN", () => {
+    const calls = Array.from({ length: MIN_SAMPLE }, () => mkCall({ exitPriceUsd: 200 }));
+    calls.push(mkCall({ sizeBand: "galactic" as any, exitPriceUsd: 500 }));
+    const rec = computeTrackRecord(calls, NOW);
+    expect(rec.eligibleCalls).toBe(MIN_SAMPLE);
+    expect(rec.excluded.dust).toBe(1);
+    expect(rec.score).not.toBeNull();
+    expect(Number.isFinite(rec.score!)).toBe(true);
+  });
+
+  test("a breakeven call is not counted as a loss", () => {
+    const calls = [
+      ...Array.from({ length: MIN_SAMPLE - 1 }, () => mkCall({ exitPriceUsd: 100 })),
+      mkCall({ status: "invalidated", exitPriceUsd: 50 }),
+    ];
+    const rec = computeTrackRecord(calls, NOW);
+    expect(rec.avgLossPct).toBeCloseTo(50, 6);
+    expect(rec.hits).toBe(0);
+  });
+
+  test("a caller who reduced 100% does not hold the position", () => {
+    const card = buildPreTradeCard(mkCall({ status: "open", reducedPct: 100 }), NOW);
+    expect(card.callerHolds).toBe(false);
+  });
+
+  test("the thin-liquidity block does not reuse the exit-delay wording", () => {
+    const card = buildPreTradeCard(
+      mkCall({ status: "open", sizeBand: "whale", exitedAt: NOW - 60_000, liquidityUsd: 1_000 }),
+      NOW,
+    );
+    const texts = card.warnings.map((w) => w.text);
+    expect(new Set(texts).size).toBe(texts.length);
+    expect(card.blockedReason).toContain("exit liquidity");
+  });
+
+  test("the new-account claim cap is an absolute age, not a multiple of the gate", () => {
+    // 400h old against a 168h gate: established, so the full amount is paid.
+    const established = canClaimPacket(
+      mkPacket({ totalAmount: 1000, slots: 10, rules: { minAccountAgeHours: 168 } }),
+      mkIdentity({ createdAt: NOW - 400 * H }),
+      [],
+      null,
+      NOW,
+    );
+    expect(established.ok).toBe(true);
+    expect(established.amount).toBeCloseTo(100, 6);
+
+    // 10h old against a 1h gate: passes the gate but is still new, so capped.
+    const fresh = canClaimPacket(
+      mkPacket({ totalAmount: 1000, slots: 10, rules: { minAccountAgeHours: 1 } }),
+      mkIdentity({ createdAt: NOW - 10 * H }),
+      [],
+      null,
+      NOW,
+    );
+    expect(fresh.ok).toBe(true);
+    expect(fresh.amount).toBeLessThanOrEqual(50);
+  });
+
+  test("an unanswered quiz asks for an answer instead of claiming a wrong one", () => {
+    const packet = mkPacket({ kind: "quiz", rules: { question: "q", answer: "percentage" } });
+    const res = canClaimPacket(packet, mkIdentity(), [], null, NOW);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toContain("Answer the question");
+  });
+
+  test("invented enum values are rejected at validation", () => {
+    const base = {
+      tokenMint: "So11111111111111111111111111111111111111112",
+      tokenSymbol: "SOL",
+      tokenName: "Solana",
+      entryPriceUsd: 100,
+      sizeBand: "medium",
+      horizon: "swing",
+      thesis: "x".repeat(120),
+      invalidationPriceUsd: 90,
+      targetPriceUsd: null,
+      visibility: "public",
+      circleId: null,
+      paidPromotion: false,
+      promotionNote: null,
+    } as any;
+    expect(validateCallInput({ ...base, sizeBand: "galactic" }).ok).toBe(false);
+    expect(validateCallInput({ ...base, horizon: "eternal" }).ok).toBe(false);
+    expect(validateCallInput({ ...base, visibility: "secret" }).ok).toBe(false);
+    expect(validateCallInput(base).ok).toBe(true);
+  });
+
+  test("one wallet cannot masquerade as three members", () => {
+    const identities = new Map([
+      ["idt_a", mkIdentity({ id: "idt_a" })],
+      ["idt_b", mkIdentity({ id: "idt_b", handle: "bob" })],
+      ["idt_c", mkIdentity({ id: "idt_c", handle: "carol" })],
+    ]);
+    const calls = ["idt_a", "idt_b", "idt_c"].map((authorId, i) =>
+      mkCall({ authorId, entryAt: NOW - (48 - i * 12) * H }),
+    );
+    const wallets = new Map([
+      ["idt_a", "WALLET_ONE"],
+      ["idt_b", "WALLET_ONE"],
+      ["idt_c", "WALLET_TWO"],
+    ]);
+    expect(detectCircleAlpha(calls, identities, 72)).toHaveLength(1);
+    expect(detectCircleAlpha(calls, identities, 72, wallets)).toHaveLength(0);
+  });
+});

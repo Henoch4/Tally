@@ -1,13 +1,14 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { serveStatic } from "hono/bun";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { cmd, db, q } from "./db.ts";
 import { evaluateCall, validateCallInput } from "./domain/calls.ts";
 import { computeTrackRecord, type TrackRecord } from "./domain/trackRecord.ts";
 import { detectAlphaByCircle } from "./domain/circleAlpha.ts";
 import { buildPreTradeCard } from "./domain/pretrade.ts";
 import { rankFeed } from "./domain/rank.ts";
-import { canClaimPacket } from "./domain/packets.ts";
+import { canClaimPacket, clampToPool, remainingPacketAmount } from "./domain/packets.ts";
 import type { Call, Identity } from "./domain/types.ts";
 import { fetchPrices, fetchQuote } from "./solana/prices.ts";
 import { consumeNonce, isValidAddress, issueNonce, verifySignature } from "./solana/wallets.ts";
@@ -27,11 +28,45 @@ const MAX_DECLARED_LIQUIDITY_USD = 50_000_000;
  */
 const DEMO_SWITCH = process.env.TALLY_DEMO_SWITCH !== "0";
 
+/**
+ * The session cookie is an identity id plus an HMAC. Identity ids are public
+ * (bootstrap lists them), so an unsigned cookie would let anyone become anyone
+ * even with the demo switcher disabled.
+ */
+const COOKIE_SECRET = process.env.TALLY_COOKIE_SECRET ?? "tally-dev-secret-not-for-production";
+if (!process.env.TALLY_COOKIE_SECRET) {
+  console.warn("[session] TALLY_COOKIE_SECRET not set — using the public dev secret. Fine for localhost only.");
+}
+
+function signId(id: string): string {
+  return `${id}.${createHmac("sha256", COOKIE_SECRET).update(id).digest("base64url")}`;
+}
+
+function unsignId(value: string | undefined): string | null {
+  if (!value) return null;
+  const cut = value.lastIndexOf(".");
+  if (cut <= 0) return null;
+  const id = value.slice(0, cut);
+  const expected = signId(id);
+  const given = Buffer.from(value);
+  const wanted = Buffer.from(expected);
+  if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
+  return id;
+}
+
 const rid = (p: string) => `${p}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
 /** Returns null when there is no valid session and no identity to fall back to. */
 function currentIdentity(c: any): Identity | null {
-  const cookieId = getCookie(c, COOKIE);
+  const raw = getCookie(c, COOKIE);
+  const cookieId = unsignId(raw);
+
+  if (raw && !cookieId) {
+    // A cookie we did not sign is a forgery attempt, not a session.
+    deleteCookie(c, COOKIE, { path: "/" });
+    return null;
+  }
+
   if (cookieId) {
     const fromCookie = q.identity(cookieId);
     if (fromCookie) return fromCookie;
@@ -42,9 +77,14 @@ function currentIdentity(c: any): Identity | null {
     deleteCookie(c, COOKIE, { path: "/" });
     (c as any).set("sessionReset", true);
   }
+
+  // Auto-login to the demo identity is itself a demo affordance. With the
+  // switcher disabled, an anonymous request stays anonymous.
+  if (!DEMO_SWITCH) return null;
+
   const fallback = q.identityByHandle("tngl") ?? q.identities()[0] ?? null;
   if (!fallback) return null;
-  setCookie(c, COOKIE, fallback.id, {
+  setCookie(c, COOKIE, signId(fallback.id), {
     path: "/",
     httpOnly: true,
     sameSite: "Lax",
@@ -163,6 +203,7 @@ app.get("/api/bootstrap", (c) => {
       memberCount: q.members(circle.id).length,
     })),
     follows: q.follows(me.id),
+    myCircleIds: q.circlesFor(me.id).map((m) => m.circleId),
     demo: { identitySwitch: DEMO_SWITCH },
     sessionReset: Boolean((c as any).get("sessionReset")),
     serverTime: Date.now(),
@@ -179,7 +220,7 @@ app.post("/api/session", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const identity = q.identityByHandle(String(body.handle ?? ""));
   if (!identity) return c.json({ error: "unknown handle" }, 404);
-  setCookie(c, COOKIE, identity.id, {
+  setCookie(c, COOKIE, signId(identity.id), {
     path: "/",
     httpOnly: true,
     sameSite: "Lax",
@@ -271,9 +312,10 @@ app.post("/api/calls", async (c) => {
   const validation = validateCallInput(input as any);
   const errors = validation.ok ? [] : [...validation.errors];
 
-  // Circle calls must name a circle this identity actually belongs to. Without
-  // this, a stranger can post into any circle, and an unknown id hits the FK.
-  if (input.visibility === "circle" && input.circleId) {
+  // Any circle tag must name a circle this identity belongs to — not just
+  // circle-only calls. A public call can still belong to a circle, and that tag
+  // is what its consensus signal is measured against.
+  if (input.circleId) {
     const circle = q.circle(String(input.circleId));
     if (!circle) {
       errors.push("that circle does not exist");
@@ -306,7 +348,7 @@ app.post("/api/calls", async (c) => {
     input.invalidationPriceUsd,
     input.targetPriceUsd,
     input.visibility,
-    input.visibility === "circle" ? input.circleId : null,
+    input.circleId,
     input.paidPromotion ? 1 : 0,
     input.promotionNote,
     "open",
@@ -337,9 +379,23 @@ app.post("/api/calls", async (c) => {
 
 /* --------------------------------- circles -------------------------------- */
 
+/**
+ * A circle's record is built from work the public can actually audit: members'
+ * public calls plus calls tagged to this circle. Private calls and other
+ * circles' internal calls must not leak into the aggregate — a number is a
+ * disclosure too.
+ */
 function circleRecord(circleId: string) {
   const members = q.members(circleId);
-  const all = members.flatMap((m) => q.callsByAuthor(m.identityId).filter((call) => call.status !== "open"));
+  const memberIds = new Set(members.map((m) => m.identityId));
+  const all = q
+    .calls()
+    .filter(
+      (call) =>
+        memberIds.has(call.authorId) &&
+        call.status !== "open" &&
+        (call.visibility === "public" || call.circleId === circleId),
+    );
   return computeTrackRecord(all);
 }
 
@@ -373,12 +429,18 @@ app.post("/api/circles/:slug/join", (c) => {
     // than pretending the subscription succeeded.
     return c.json({ joined: false, note: `Paid circles need checkout — not wired up in this MVP. $${circle.priceUsd}/mo.` });
   }
-  if (q.members(circle.id).length >= circle.memberCap) {
-    return c.json({ joined: false, note: "This circle is full." });
-  }
+  // Cap check and insert in one transaction: two simultaneous joins must not
+  // both see the last free seat.
+  const joined = db.transaction(() => {
+    const members = q.members(circle.id);
+    if (members.some((m) => m.identityId === me.id)) return "already" as const;
+    if (members.length >= circle.memberCap) return "full" as const;
+    cmd.insertMember.run(circle.id, me.id, "member", Date.now());
+    return "joined" as const;
+  })();
 
-  cmd.insertMember.run(circle.id, me.id, "member", Date.now());
-  return c.json({ joined: true, note: null });
+  if (joined === "full") return c.json({ joined: false, note: "This circle is full." });
+  return c.json({ joined: true, note: joined === "already" ? "You are already a member." : null });
 });
 
 app.get("/api/circles/:slug", (c) => {
@@ -491,9 +553,24 @@ app.post("/api/packets/:id/claim", async (c) => {
       if (!fresh) return { ok: false as const, reason: "not found", status: 404 as const };
       const check = canClaimPacket(fresh, me, q.claimsBy(me.id), answer);
       if (!check.ok) return { ok: false as const, reason: check.reason, status: 400 as const };
-      cmd.insertClaim.run(rid("clm"), fresh.id, me.id, check.amount, 1, Date.now());
+
+      // The drawn amount is not the payout: the pool's remaining balance is the
+      // ceiling, so a random split can never award more than was deposited.
+      const awarded = q
+        .claims(fresh.id)
+        .reduce((sum, claim) => sum + claim.amount, 0);
+      const remaining = remainingPacketAmount(fresh, awarded);
+      if (remaining <= 0) {
+        return { ok: false as const, reason: "This packet's pool is fully paid out.", status: 400 as const };
+      }
+      const amount = clampToPool(check.amount, remaining);
+      if (amount <= 0) {
+        return { ok: false as const, reason: "Nothing left to claim in this packet.", status: 400 as const };
+      }
+
+      cmd.insertClaim.run(rid("clm"), fresh.id, me.id, amount, 1, Date.now());
       cmd.claimSlot.run(fresh.id);
-      return { ok: true as const, amount: check.amount };
+      return { ok: true as const, amount };
     })();
 
     if (!result.ok) return c.json({ error: result.reason }, result.status);

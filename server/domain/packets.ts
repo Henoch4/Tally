@@ -40,6 +40,20 @@ export function computeClaimAmount(packet: Packet, identityId: string): number {
 }
 
 /**
+ * What is actually left in the pool. A random split is drawn per claim, so the
+ * advertised total is only a ceiling if the awarded sum is tracked and clamped
+ * against it — otherwise the ledger can pay out more than the packet holds.
+ */
+export function remainingPacketAmount(packet: Packet, alreadyAwarded: number): number {
+  return Math.max(0, packet.totalAmount - Math.max(0, alreadyAwarded));
+}
+
+/** Clamp a drawn amount to the remaining pool, rounded to token precision. */
+export function clampToPool(amount: number, remaining: number): number {
+  return Math.max(0, Math.round(Math.min(amount, remaining) * 1e6) / 1e6);
+}
+
+/**
  * Claim rules. Every one of these exists because of a specific abuse:
  *   - account age  → freshly minted sybil batches
  *   - one per user → same person, many devices

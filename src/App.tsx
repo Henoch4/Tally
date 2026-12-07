@@ -91,6 +91,8 @@ export default function App() {
     );
   }
 
+  const myCircles = boot.circles.filter((circle) => boot.myCircleIds?.includes(circle.id));
+
   const switchTo = async (handle: string) => {
     if (handle === boot.me.handle) return;
     setSwitching(true);
@@ -149,7 +151,12 @@ export default function App() {
             <div className="mt-6 border-t border-line-soft pt-4">
               <div className="px-2.5 text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Your circles</div>
               <div className="mt-1.5 space-y-0.5">
-                {boot.circles.slice(0, 4).map((circle) => (
+                {myCircles.length === 0 && (
+                  <p className="px-2.5 py-1 text-[11.5px] leading-snug text-muted">
+                    Not in a circle yet.
+                  </p>
+                )}
+                {myCircles.slice(0, 4).map((circle) => (
                   <Link
                     key={circle.id}
                     to={`/c/${circle.slug}`}
@@ -159,14 +166,12 @@ export default function App() {
                     <span className="num text-[11px] text-faint">{circle.memberCount}</span>
                   </Link>
                 ))}
-                {boot.circles.length > 4 && (
-                  <Link
-                    to="/circles"
-                    className="block rounded-lg px-2.5 py-1 text-[11.5px] text-muted hover:bg-white/[0.025] hover:text-ink"
-                  >
-                    All {boot.circles.length} circles →
-                  </Link>
-                )}
+                <Link
+                  to="/circles"
+                  className="block rounded-lg px-2.5 py-1 text-[11.5px] text-muted hover:bg-white/[0.025] hover:text-ink"
+                >
+                  All {boot.circles.length} circles →
+                </Link>
               </div>
             </div>
 

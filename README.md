@@ -30,7 +30,7 @@ bun run build && bun run start   # serves dist + API on :3001
 Verify everything:
 
 ```bash
-bun test                      # 36 domain tests (locked zone)
+bun test                      # 44 domain tests, incl. 8 review regressions (locked zone)
 bun run scripts/smoke.ts      # 65 end-to-end API assertions against a running server
 bun run typecheck
 ```
@@ -79,7 +79,8 @@ Each rule is a pure function with tests, not a UI convention.
 
 The tests were mutation-checked: setting `MIN_SAMPLE = 0`, `EXIT_DELAY_MINUTES = 0` and
 `MAX_CLAIMS_PER_USER = 99` produced 6 targeted failures, then were reverted. A suite that
-cannot fail is decoration.
+cannot fail is decoration. Every defect found in review has a named regression test in
+`tests/domain.test.ts` under `regressions from review`.
 
 ---
 

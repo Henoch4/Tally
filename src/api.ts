@@ -171,6 +171,7 @@ export interface Bootstrap {
   identities: { id: string; handle: string; displayName: string; verified: boolean }[];
   circles: Circle[];
   follows: { followerId: string; followeeId: string; mirrorAlerts: boolean }[];
+  myCircleIds?: string[];
   demo?: { identitySwitch: boolean };
   /** Set when a stale cookie pointed at an identity that no longer exists. */
   sessionReset?: boolean;
