@@ -105,6 +105,8 @@ export interface Alpha {
   firstCallAt: number;
   lastCallAt: number;
   windowHours: number;
+  circleId?: string | null;
+  circleName?: string | null;
 }
 
 export interface Circle {
@@ -169,6 +171,9 @@ export interface Bootstrap {
   identities: { id: string; handle: string; displayName: string; verified: boolean }[];
   circles: Circle[];
   follows: { followerId: string; followeeId: string; mirrorAlerts: boolean }[];
+  demo?: { identitySwitch: boolean };
+  /** Set when a stale cookie pointed at an identity that no longer exists. */
+  sessionReset?: boolean;
   serverTime: number;
 }
 
@@ -216,6 +221,8 @@ export const api = {
       isMember: boolean;
     }>(`/api/circles/${slug}`),
   packets: () => jsonFetch<{ items: Packet[]; myClaims: any[] }>("/api/packets"),
+  joinCircle: (slug: string) =>
+    jsonFetch<{ joined: boolean; note?: string | null }>(`/api/circles/${slug}/join`, { method: "POST" }),
   claim: (id: string, answer?: string) =>
     jsonFetch<{ claimed: number }>(`/api/packets/${id}/claim`, {
       method: "POST",

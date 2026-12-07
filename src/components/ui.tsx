@@ -35,23 +35,32 @@ export function StatusPill({ status }: { status: CallStatus }) {
   return <Pill tone="neutral">OPEN</Pill>;
 }
 
+/** One place decides what a score looks like. Three copies of these thresholds
+ *  had drifted apart, which made the same number read differently per page. */
+export function scoreTone(score: number): Tone {
+  if (score >= 62) return "accent";
+  if (score >= 45) return "neutral";
+  return "danger";
+}
+
 export function ScoreBadge({ record, compact = false }: { record: TrackRecord; compact?: boolean }) {
   if (!record.sampleSufficient || record.score === null) {
     return (
-      <span className="inline-flex items-center gap-1 rounded border border-line bg-white/[0.02] px-1.5 py-0.5 text-[10px] font-medium text-faint">
+      <span className="inline-flex items-center gap-1 rounded border border-line bg-white/[0.02] px-1.5 py-0.5 text-[10px] font-medium text-muted">
         UNPROVEN
       </span>
     );
   }
   const score = record.score;
-  const tone = score >= 62 ? "accent" : score >= 45 ? "neutral" : "danger";
+  const tone = scoreTone(score);
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONES[tone]}`}
       title={`${record.eligibleCalls} eligible calls`}
     >
       <span className="num text-[11px] font-semibold">{score.toFixed(0)}</span>
-      {!compact && <span className="opacity-60">/100</span>}
+      {!compact && <span className="opacity-70">/100</span>}
+      {!compact && <span className="num opacity-60">· {record.eligibleCalls}</span>}
     </span>
   );
 }
@@ -115,7 +124,7 @@ export function Empty({ title, body }: { title: string; body: string }) {
 
 export function Spinner({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2.5 py-10 text-[12px] text-faint">
+    <div role="status" aria-live="polite" className="flex items-center gap-2.5 py-10 text-[12px] text-muted">
       <span className="h-3 w-3 animate-spin rounded-full border border-line border-t-accent" />
       {label}
     </div>
@@ -129,18 +138,24 @@ export function RiskBar({ entry, current, stop, target }: { entry: number; curre
   const span = hi - lo || 1;
   const at = (v: number) => `${Math.min(100, Math.max(0, ((v - lo) / span) * 100))}%`;
   const invalidated = current <= stop;
+  const summary = `entry $${entry}, now $${current}, invalidation $${stop}${target != null ? `, target $${target}` : ""}`;
 
   return (
-    <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-line-soft">
+    <div
+      className="relative h-2.5 w-full overflow-hidden rounded-full bg-line-soft"
+      role="img"
+      aria-label={summary}
+      title={summary}
+    >
       <div
         className={`absolute inset-y-0 left-0 ${invalidated ? "bg-danger/30" : "bg-accent/20"}`}
         style={{ width: at(current) }}
       />
-      <div className="absolute inset-y-0 w-px bg-danger" style={{ left: at(stop) }} title="invalidation" />
-      <div className="absolute inset-y-0 w-px bg-ink/40" style={{ left: at(entry) }} title="entry" />
-      {target != null && <div className="absolute inset-y-0 w-px bg-accent" style={{ left: at(target) }} title="target" />}
+      <div className="absolute inset-y-0 w-px bg-danger" style={{ left: at(stop) }} />
+      <div className="absolute inset-y-0 w-px bg-ink/40" style={{ left: at(entry) }} />
+      {target != null && <div className="absolute inset-y-0 w-px bg-accent" style={{ left: at(target) }} />}
       <div
-        className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink ring-2 ring-bg"
+        className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink ring-2 ring-bg"
         style={{ left: at(current) }}
       />
     </div>

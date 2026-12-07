@@ -59,15 +59,18 @@ export default function Feed() {
             invalidation — and every exit is disclosed whether the poster likes it or not.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {priceNote && (
-            <span className="text-[11px] text-faint">
-              {refreshing && <span className="mr-1 inline-block h-2 w-2 animate-pulse rounded-full bg-accent" />}
-              {priceNote}
-            </span>
-          )}
-        </div>
       </header>
+
+      {priceNote && /unavailable|offline|stand/.test(priceNote) && (
+        // Stale prices are a data-integrity state, not a timestamp. They get a
+        // banner that is impossible to scroll past without noticing.
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/[0.07] px-3 py-2">
+          <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
+          <p className="text-[12px] leading-snug text-warn">
+            <span className="font-medium">Prices are not live.</span> {priceNote}. Deltas below may be stale.
+          </p>
+        </div>
+      )}
 
       <div className="mt-4 flex items-center gap-1 border-b border-line pb-3">
         {(
@@ -80,6 +83,7 @@ export default function Feed() {
           <button
             key={key}
             onClick={() => setFilter(key)}
+            aria-pressed={filter === key}
             className={`rounded-md px-2.5 py-1 text-[12.5px] transition-colors focus-ring ${
               filter === key ? "bg-white/[0.06] font-medium text-ink" : "text-muted hover:text-ink"
             }`}
@@ -88,12 +92,20 @@ export default function Feed() {
             <span className="num ml-1.5 text-[11px] text-faint">{counts[key]}</span>
           </button>
         ))}
+        {priceNote && !/unavailable|offline|stand/.test(priceNote) && (
+          <span className="ml-auto text-[11px] text-muted">
+            {refreshing && <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />}
+            {priceNote}
+          </span>
+        )}
       </div>
 
-      {/* Wrong calls are not buried: they get a standing summary line. */}
-      {filter === "all" && counts.wrong > 0 && (
-        <p className="mt-3 text-[11.5px] text-faint">
-          {counts.wrong} of these calls hit invalidation and remain in the feed, scored as losses.
+      {/* Wrong calls are not buried: they get a standing summary line, in the
+          weight the accountability claim deserves. */}
+      {counts.wrong > 0 && (
+        <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
+          <span className="num font-medium text-warn">{counts.wrong}</span> of these calls hit invalidation and
+          stay in the feed, counted as losses.
         </p>
       )}
 
@@ -105,8 +117,20 @@ export default function Feed() {
           )}
           {!loading && shown.length === 0 && (
             <Empty
-              title="Nothing here"
-              body="No calls match this filter. The feed never pads itself with engagement bait to fill space."
+              title={
+                filter === "wrong"
+                  ? "No invalidated calls"
+                  : filter === "open"
+                    ? "No open calls"
+                    : "No calls yet"
+              }
+              body={
+                filter === "wrong"
+                  ? "Nothing has hit its invalidation recently. Switch to All to see the full feed."
+                  : filter === "open"
+                    ? "Every call in the feed is closed. Switch to All to see them."
+                    : "Nobody has posted a call yet. Post one — thesis, horizon and invalidation required."
+              }
             />
           )}
           {shown.map((item) => (
@@ -158,11 +182,12 @@ function AlphaPanel({ alpha }: { alpha: Alpha[] }) {
           </p>
         )}
         {alpha.map((signal) => (
-          <div key={signal.tokenMint} className="px-3.5 py-3">
-            <div className="flex items-baseline justify-between">
+          <div key={`${signal.tokenMint}:${signal.circleId ?? "global"}`} className="px-3.5 py-3">
+            <div className="flex items-baseline justify-between gap-2">
               <span className="num text-[13px] font-semibold text-ink">{signal.tokenSymbol}</span>
               <span className="num text-[11px] text-accent">{signal.memberCount} members</span>
             </div>
+            {signal.circleName && <p className="mt-0.5 text-[10.5px] text-muted">in {signal.circleName}</p>}
             <div className="mt-1 flex flex-wrap gap-x-1.5 gap-y-1">
               {signal.members.map((m) => (
                 <Link key={m.identityId} to={`/u/${m.handle}`} className="text-[11px] text-muted hover:text-ink">
@@ -170,7 +195,7 @@ function AlphaPanel({ alpha }: { alpha: Alpha[] }) {
                 </Link>
               ))}
             </div>
-            <p className="mt-1 text-[10.5px] text-faint">within {signal.windowHours}h · one call per member</p>
+            <p className="mt-1 text-[10.5px] text-muted">within {signal.windowHours}h · one call per member</p>
           </div>
         ))}
       </div>

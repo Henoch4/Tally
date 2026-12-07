@@ -16,6 +16,8 @@ export interface AlphaSignal {
   firstCallAt: number;
   lastCallAt: number;
   windowHours: number;
+  circleId?: string | null;
+  circleName?: string | null;
 }
 
 /**
@@ -23,11 +25,16 @@ export interface AlphaSignal {
  * inside a window, surface it. Duplicates from one member deliberately do not
  * count — that is the difference between a consensus and one person talking
  * loudly in their own group chat.
+ *
+ * `walletByAuthor` is optional but important: identities are free, so one person
+ * with three accounts would otherwise count as three members. When verified
+ * wallet bindings exist, agreement is measured per wallet, not per identity.
  */
 export function detectCircleAlpha(
   calls: Call[],
   identities: Map<string, Identity>,
   windowHours: number = ALPHA_WINDOW_HOURS,
+  walletByAuthor?: Map<string, string>,
 ): AlphaSignal[] {
   const byToken = new Map<string, Call[]>();
   for (const call of calls) {
@@ -39,6 +46,7 @@ export function detectCircleAlpha(
 
   const signals: AlphaSignal[] = [];
   const windowMs = windowHours * HOUR_MS;
+  const memberKey = (authorId: string) => walletByAuthor?.get(authorId) ?? authorId;
 
   for (const [tokenMint, tokenCalls] of byToken) {
     const ordered = [...tokenCalls].sort((a, b) => a.entryAt - b.entryAt);
@@ -51,10 +59,11 @@ export function detectCircleAlpha(
       const start = anchor.entryAt;
       const inWindow = ordered.filter((c) => c.entryAt >= start && c.entryAt <= start + windowMs);
 
-      // One call per member inside the window — repeats are not consensus.
+      // One call per person inside the window — repeats are not consensus.
       const perMember = new Map<string, Call>();
       for (const call of inWindow) {
-        if (!perMember.has(call.authorId)) perMember.set(call.authorId, call);
+        const key = memberKey(call.authorId);
+        if (!perMember.has(key)) perMember.set(key, call);
       }
       const distinct = [...perMember.values()];
       if (distinct.length > best.length) best = distinct;
@@ -79,4 +88,30 @@ export function detectCircleAlpha(
   }
 
   return signals.sort((a, b) => b.lastCallAt - a.lastCallAt);
+}
+
+/**
+ * Consensus is a claim about a *circle*, so it is measured inside one. Three
+ * people from three unrelated circles calling the same token is a market trend,
+ * not agreement, and calling it Circle Alpha would be a lie.
+ */
+export function detectAlphaByCircle(
+  calls: Call[],
+  membersByCircle: Map<string, Set<string>>,
+  circleNames: Map<string, string>,
+  identities: Map<string, Identity>,
+  windowHours: number = ALPHA_WINDOW_HOURS,
+  walletByAuthor?: Map<string, string>,
+): AlphaSignal[] {
+  const out: AlphaSignal[] = [];
+  for (const [circleId, memberIds] of membersByCircle) {
+    const scoped = calls.filter(
+      (call) => call.circleId === circleId && memberIds.has(call.authorId),
+    );
+    if (scoped.length < ALPHA_MIN_MEMBERS) continue;
+    for (const signal of detectCircleAlpha(scoped, identities, windowHours, walletByAuthor)) {
+      out.push({ ...signal, circleId, circleName: circleNames.get(circleId) ?? null });
+    }
+  }
+  return out.sort((a, b) => b.lastCallAt - a.lastCallAt);
 }

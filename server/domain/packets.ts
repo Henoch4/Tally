@@ -4,6 +4,12 @@ export const DEFAULT_MAX_CLAIMS_PER_USER = 1;
 export const DEFAULT_MIN_ACCOUNT_AGE_HOURS = 24;
 export const MAX_PACKET_AMOUNT_NEW_ACCOUNT = 50;
 
+/**
+ * "New account" is an absolute age, not a multiple of the packet's own minimum.
+ * Deriving it from `minAge` made a 168h packet keep capping users for 49 days.
+ */
+export const MAX_NEW_ACCOUNT_AGE_HOURS = 72;
+
 const HOUR_MS = 3_600_000;
 
 export interface ClaimCheck {
@@ -78,13 +84,16 @@ export function canClaimPacket(
       return { ok: false, reason: "This packet is misconfigured (no answer set).", amount: 0 };
     }
     const given = answer?.trim().toLowerCase() ?? "";
+    if (!given) {
+      return { ok: false, reason: "Answer the question to claim.", amount: 0 };
+    }
     if (given !== expected) {
       return { ok: false, reason: "Not quite. Read the thesis again and retry.", amount: 0 };
     }
   }
 
   let amount = computeClaimAmount(packet, identity.id);
-  if (ageHours < minAge * 7) {
+  if (ageHours < MAX_NEW_ACCOUNT_AGE_HOURS) {
     amount = Math.min(amount, MAX_PACKET_AMOUNT_NEW_ACCOUNT);
   }
 

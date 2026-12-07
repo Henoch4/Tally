@@ -3,6 +3,7 @@ import type { Call, CallStatus, Horizon, Visibility } from "./types.ts";
 export const MIN_THESIS_CHARS = 80;
 export const HORIZONS: Horizon[] = ["scalp", "swing", "long"];
 export const VISIBILITIES: Visibility[] = ["public", "circle", "private"];
+export const SIZE_BANDS: Call["sizeBand"][] = ["dust", "small", "medium", "large", "whale"];
 
 export interface CallInput {
   tokenMint: string;
@@ -43,6 +44,17 @@ export function validateCallInput(input: CallInput): ValidationResult {
   }
   if (input.thesis.trim().length < MIN_THESIS_CHARS) {
     errors.push(`thesis must be at least ${MIN_THESIS_CHARS} characters — a thesis, not a ticker`);
+  }
+  // Enum fields are validated, not coerced. An unknown size band would otherwise
+  // weight as undefined and poison the whole track record with NaN.
+  if (!SIZE_BANDS.includes(input.sizeBand)) {
+    errors.push(`size band must be one of ${SIZE_BANDS.join(" / ")}`);
+  }
+  if (!HORIZONS.includes(input.horizon)) {
+    errors.push(`horizon must be one of ${HORIZONS.join(" / ")}`);
+  }
+  if (!VISIBILITIES.includes(input.visibility)) {
+    errors.push(`visibility must be one of ${VISIBILITIES.join(" / ")}`);
   }
   if (input.visibility === "circle" && !input.circleId) {
     errors.push("circle-only calls must name a circle");

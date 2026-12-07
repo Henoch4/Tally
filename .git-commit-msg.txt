@@ -1,0 +1,28 @@
+Harden the API and UI against the independent review
+
+Backend:
+- one claim per person is now a UNIQUE index plus a transactional write,
+  not an application-level check a race could beat
+- quiz answers no longer ship to the client, and an unanswered quiz is
+  no longer reported as claimable
+- circle packets are member-only, enforced on the claim route
+- one canView() rule for private/circle/public across detail, profile,
+  feed and quote; private calls are 403 to non-authors
+- Circle Alpha is measured inside a circle and deduped by verified wallet
+- sizeBand/horizon/visibility are enum-validated; the dust filter can no
+  longer produce NaN from an unknown band
+- self-declared liquidity is validated and capped
+- stale cookies start a clean session instead of a permanent 401
+- unknown /api/* paths return JSON 404 instead of index.html
+- nonces are bound to the requesting identity and report expiry honestly
+- price fallback picks the deepest pool and reports unpriced mints
+
+UI:
+- post-a-call flow, join-circle flow, and a 404 route
+- blocking disclosures render their text instead of an empty gap
+- cards no longer nest anchors; identity links moved to the footer
+- follow and identity-switch failures surface an error
+- contrast lifted, reduced-motion honoured, one score-tone helper
+
+Verification: 36 domain tests, 65 end-to-end API assertions, typecheck
+and build all green; screens checked in a real browser.

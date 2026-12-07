@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, pct, timeAgo, usd, useAsync, type ScoredCall } from "../api.ts";
 import { useApp } from "../App.tsx";
 import CallCard from "../components/CallCard.tsx";
-import { Card, Pill, ScoreBadge, SectionTitle, Spinner, Stat } from "../components/ui.tsx";
+import { Card, Empty, Pill, scoreTone, SectionTitle, Spinner, Stat } from "../components/ui.tsx";
 
 export default function ProfilePage() {
   const { handle } = useParams();
@@ -11,6 +11,7 @@ export default function ProfilePage() {
   const { me } = useApp();
   const [following, setFollowing] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+  const [followError, setFollowError] = useState<string | null>(null);
 
   if (loading) return <Spinner label="Loading record" />;
   if (error || !data) {
@@ -22,10 +23,14 @@ export default function ProfilePage() {
 
   const toggle = async () => {
     setBusy(true);
+    setFollowError(null);
     try {
       const res = await api.follow(profile.handle, !isFollowing);
       setFollowing(res.following);
       reload();
+    } catch (err) {
+      // A silently reverted button looks like the click did nothing.
+      setFollowError(err instanceof Error ? err.message : "could not update the follow");
     } finally {
       setBusy(false);
     }
@@ -56,13 +61,23 @@ export default function ProfilePage() {
               <div className="mt-0.5 flex items-baseline justify-end gap-1">
                 {record.sampleSufficient && record.score != null ? (
                   <>
-                    <span className={`num text-[22px] font-semibold leading-none ${record.score >= 60 ? "text-accent" : record.score >= 45 ? "text-ink" : "text-danger"}`}>
+                    <span
+                      className={`num text-[22px] font-semibold leading-none ${
+                        scoreTone(record.score) === "accent"
+                          ? "text-accent"
+                          : scoreTone(record.score) === "danger"
+                            ? "text-danger"
+                            : "text-ink"
+                      }`}
+                    >
                       {record.score.toFixed(0)}
                     </span>
-                    <span className="text-[11px] text-faint">/100</span>
+                    <span className="text-[11px] text-muted">/100</span>
                   </>
                 ) : (
-                  <span className="text-[12px] text-faint">unproven</span>
+                  <span className="text-[12px] text-muted">
+                    unproven · {record.eligibleCalls}/{5} calls
+                  </span>
                 )}
               </div>
             </div>
@@ -76,13 +91,18 @@ export default function ProfilePage() {
                     : "bg-ink text-black hover:bg-white"
                 }`}
               >
-                {isFollowing ? "Following · mirror alerts" : "Follow"}
+                {isFollowing ? "Unfollow" : "Follow"}
               </button>
             )}
           </div>
         </div>
+        {followError && (
+          <p aria-live="polite" className="mt-2 text-[11.5px] text-danger">
+            {followError}
+          </p>
+        )}
         {!isSelf && me.handle && (
-          <p className="mt-2 text-[10.5px] text-faint">
+          <p className="mt-2 text-[11px] text-muted">
             Following sends mirror alerts — not auto-copy. Nothing executes without your approval.
           </p>
         )}
@@ -107,11 +127,11 @@ export default function ProfilePage() {
       </section>
 
       {/* The excluded counts are shown, not hidden — otherwise the filters look like convenient omissions. */}
-      <p className="border-b border-line py-2.5 text-[11px] leading-relaxed text-faint">
+      <p className="border-b border-line py-2.5 text-[12px] leading-relaxed text-muted">
         Excluded from this record:{" "}
-        <span className="text-muted">{record.excluded.dust} dust</span>,{" "}
-        <span className="text-muted">{record.excluded.illiquid} illiquid-token</span>,{" "}
-        <span className="text-muted">{record.excluded.open} open</span>. Dust and illiquid positions never
+        <span className="num text-ink">{record.excluded.dust}</span> dust,{" "}
+        <span className="num text-ink">{record.excluded.illiquid}</span> illiquid-token,{" "}
+        <span className="num text-ink">{record.excluded.open}</span> open. Dust and illiquid positions never
         count — that is the anti-wash-trading floor, and it applies to everyone equally.
       </p>
 
@@ -126,7 +146,12 @@ export default function ProfilePage() {
           <div className="mt-6">
             <SectionTitle>Calls</SectionTitle>
             <div className="space-y-3">
-              {calls.length === 0 && <p className="text-[12px] text-faint">No calls posted yet.</p>}
+              {calls.length === 0 && (
+                <Empty
+                  title="No calls yet"
+                  body={`@${profile.handle} has not posted a call. A record needs something to score.`}
+                />
+              )}
               {calls.map((item) => (
                 <CallCard key={item.call.id} item={item} />
               ))}

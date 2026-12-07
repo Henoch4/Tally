@@ -31,7 +31,7 @@ Verify everything:
 
 ```bash
 bun test                      # 36 domain tests (locked zone)
-bun run scripts/smoke.ts      # 48 end-to-end API assertions against a running server
+bun run scripts/smoke.ts      # 65 end-to-end API assertions against a running server
 bun run typecheck
 ```
 
@@ -64,9 +64,14 @@ Each rule is a pure function with tests, not a UI convention.
 | Losses are first-class | `worstCalls` returned alongside `bestCalls` | `losses are first-class` |
 | Recent performance outranks stale | 45-day half-life decay per closed call | `time decay` |
 | Size matters | conviction weight 0.5× small → 2× whale | `conviction weights size` |
-| Alpha needs 3+ **distinct** members | per-member dedupe inside a sliding 72h window | `one member posting three times is NOT a consensus` |
-| One packet claim per person | server-side, checked against `packet_claims` | `one claim per person` + smoke: second claim → 400 |
+| Alpha needs 3+ **distinct** members | scoped per circle, deduped per verified wallet inside a sliding 72h window | `one member posting three times is NOT a consensus` |
+| One packet claim per person | `UNIQUE(packet_id, identity_id)` + a transactional claim | `one claim per person` + smoke: second claim → 400 |
+| Circle packets are member-only | server-side membership check on the claim route | smoke: non-member claim → 403 |
+| The quiz answer never leaves the server | `rules.answer` stripped from every response | smoke: answer undefined in list + detail |
 | Fresh accounts are gated | `minAccountAgeHours` per packet | smoke: new account → 400 |
+| Visibility tiers actually hold | one `canView()` used by detail, profile, feed and quote | smoke: private call → 403 everywhere |
+| Input cannot poison the score | `sizeBand`/`horizon`/`visibility` enum-validated; dust filter is `!(weight > 0)` | smoke: invented band → 400 |
+| Self-declared liquidity is capped | $50m ceiling, positive and finite required | smoke: $1e12 → 400 |
 | Large-holder exit blocks copies | `EXIT_DELAY_MINUTES = 45` → `buyEnabled: false` | `a whale exit 12 minutes ago blocks the buy button` |
 | Paid promotion is disclosed | `paidPromotion` + required `promotionNote` | `paid promotion without a note is rejected` |
 | Ranking is explainable | every feed item carries `reasons[]` | `every ranked item explains itself` |
@@ -128,6 +133,14 @@ Stated here so nobody discovers it in a demo:
 - **Entry prices are seeded** (anchored to live prices at seed time). Live refresh updates
   `currentPrice` and auto-resolves calls that cross their invalidation or target.
 - **No auth provider.** Session is a cookie holding an identity id, with a switcher for demo.
+  `POST /api/session` therefore lets anyone become anyone — that is deliberate for local work,
+  and it is why this must not be exposed beyond localhost. Set `TALLY_DEMO_SWITCH=0` to disable
+  the switcher; wallet-signature login is the real replacement.
+- **Liquidity is self-declared.** The server caps and validates it, but a caller can still
+  understate a book within the cap. It belongs behind an indexer, not a form field.
+- **Seeded wallets are unverified.** No signature was ever checked for them, so they are stored
+  with `verified_at = NULL`. Only a real `/api/wallets/link` marks a wallet verified.
+- **Paid circles have no checkout.** Subscribing returns an honest "not wired up" note.
 - **Auto-copy does not execute.** Follows produce mirror alerts; the delay and disclosure
   rules are enforced on the pre-trade card, which is where an auto-copy path would sit.
 
@@ -135,8 +148,9 @@ Stated here so nobody discovers it in a demo:
 
 ## Next, in order
 
-1. Helius/webhook indexer for real positions and observed exits, replacing the seed seam.
-2. Real packet settlement: escrow program or a custodial float with a published reserve.
-3. Circle membership flows (invite, request approval, paid checkout with the paywall rule).
-4. Feed pagination + cursor; the current endpoint returns everything.
-5. Rate limiting and a real auth layer before anything is exposed beyond localhost.
+1. Wallet-signature login replacing the demo identity switcher.
+2. Helius/webhook indexer for real positions, exits and liquidity, replacing the seed seam.
+3. Real packet settlement: escrow program or a custodial float with a published reserve.
+4. Circle membership flows (invite, request approval, paid checkout with the paywall rule).
+5. Feed pagination + cursor; the current endpoint returns everything.
+6. Rate limiting before anything is exposed beyond localhost.

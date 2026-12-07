@@ -13,53 +13,38 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
   const { call, author, authorRecord, circle, pretrade } = item;
   const delta = ((call.currentPriceUsd - call.entryPriceUsd) / call.entryPriceUsd) * 100;
   const exited = call.exitedAt !== null;
-  const blocking = pretrade.warnings.filter((w) => w.severity === "block");
+  const blocked = !pretrade.buyEnabled && pretrade.blockedReason;
   const warningCount = pretrade.warnings.filter((w) => w.severity !== "info").length;
 
   return (
     <article className="row-hover relative overflow-hidden rounded-xl border border-line bg-surface">
       <div className={`absolute inset-y-0 left-0 w-[2px] ${stripe(call.status)}`} />
 
-      <Link to={`/call/${call.id}`} className="block px-4 py-3.5 pl-5 focus-ring">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <StatusPill status={call.status} />
-            {call.paidPromotion && <Pill tone="warn">PAID</Pill>}
-            {call.visibility === "circle" && <Pill>CIRCLE</Pill>}
-          </div>
-          <div className="shrink-0">
-            <ScoreBadge record={authorRecord} />
-          </div>
+      {/* Header carries identity links; the body below is a single anchor. Nested
+          anchors are invalid HTML and fragment the card's hit area. */}
+      <div className="flex items-start justify-between gap-3 px-4 pb-0 pt-3.5 pl-5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <StatusPill status={call.status} />
+          {call.paidPromotion && <Pill tone="warn">PAID</Pill>}
+          {call.visibility === "circle" && <Pill>CIRCLE</Pill>}
         </div>
+        <div className="shrink-0">
+          <ScoreBadge record={authorRecord} />
+        </div>
+      </div>
 
-        <div className="mt-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+      <Link
+        to={`/call/${call.id}`}
+        className="block px-4 pb-3.5 pt-2 pl-5 focus-ring focus-visible:outline-offset-[-2px]"
+        aria-label={`Open the ${call.tokenSymbol} call by ${author.handle}`}
+      >
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="num text-[15px] font-semibold text-ink">{call.tokenSymbol}</span>
-          <span className="truncate text-[12.5px] text-faint">{call.tokenName}</span>
+          <span className="truncate text-[12.5px] text-muted">{call.tokenName}</span>
           <span className="text-faint">·</span>
-          <Link
-            to={`/u/${author.handle}`}
-            className="text-[12.5px] text-muted hover:text-ink"
-            onClick={(e) => e.stopPropagation()}
-          >
-            @{author.handle}
-            {author.verified && <span className="ml-1 text-accent">✓</span>}
-          </Link>
-          <span className="text-faint">·</span>
-          <span className="text-[12px] text-faint">
+          <span className="text-[12px] text-muted">
             {call.sizeBand} · {call.horizon} · {timeAgo(call.entryAt)}
           </span>
-          {circle && (
-            <>
-              <span className="text-faint">·</span>
-              <Link
-                to={`/c/${circle.slug}`}
-                className="text-[12px] text-faint hover:text-muted"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {circle.name}
-              </Link>
-            </>
-          )}
         </div>
 
         <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-muted">{call.thesis}</p>
@@ -74,23 +59,31 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
             />
           </div>
           <div className="flex shrink-0 items-baseline gap-4 text-[11.5px]">
-            <span className="text-faint">
-              entry <span className="num text-muted">{usd(call.entryPriceUsd)}</span>
+            <span className="text-muted">
+              entry <span className="num text-ink">{usd(call.entryPriceUsd)}</span>
             </span>
-            <span className="text-faint">
+            <span className="text-muted">
               now{" "}
               <span className={`num ${delta >= 0 ? "text-accent" : "text-danger"}`}>
                 {usd(call.currentPriceUsd)} ({pct(delta)})
               </span>
             </span>
-            <span className="hidden text-faint sm:inline">
-              liq <span className="num text-muted">{compact(call.liquidityUsd)}</span>
+            <span className="hidden text-muted xl:inline">
+              liq <span className="num text-ink">{compact(call.liquidityUsd)}</span>
             </span>
           </div>
         </div>
 
-        {(exited || call.reducedPct > 0 || blocking.length > 0) && (
+        {(exited || blocked || call.reducedPct > 0) && (
           <div className="mt-3 space-y-1.5">
+            {blocked && (
+              <div className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/[0.07] px-2.5 py-1.5">
+                <span className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-danger" />
+                <span className="text-[11.5px] leading-snug text-danger">
+                  Buying disabled — {pretrade.blockedReason}
+                </span>
+              </div>
+            )}
             {exited && (
               <div className="flex items-start gap-2 rounded-lg border border-warn/25 bg-warn/[0.07] px-2.5 py-1.5">
                 <span className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
@@ -100,9 +93,9 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
               </div>
             )}
             {!exited && call.reducedPct > 0 && (
-              <div className="flex items-start gap-2 rounded-lg border border-line bg-white/[0.02] px-2.5 py-1.5">
-                <span className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted" />
-                <span className="text-[11.5px] leading-snug text-muted">
+              <div className="flex items-start gap-2 rounded-lg border border-warn/25 bg-warn/[0.07] px-2.5 py-1.5">
+                <span className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
+                <span className="text-[11.5px] leading-snug text-warn">
                   Caller reduced {call.reducedPct}% and has not re-entered.
                 </span>
               </div>
@@ -111,28 +104,41 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
         )}
       </Link>
 
-      <div className="flex items-center justify-between border-t border-line-soft px-4 py-2 pl-5">
+      <div className="flex items-center justify-between gap-3 border-t border-line-soft px-4 py-2 pl-5">
         {showReasons && item.reasons?.length ? (
-          <details className="group">
-            <summary className="cursor-pointer list-none text-[11px] text-faint hover:text-muted">
-              why this is here <span className="opacity-60">▾</span>
+          <details className="group min-w-0">
+            <summary className="cursor-pointer list-none text-[11.5px] text-muted hover:text-ink focus-ring">
+              why this is here{" "}
+              <span className="inline-block transition-transform group-open:rotate-180">▾</span>
             </summary>
             <ul className="mt-1.5 space-y-0.5 pb-1">
               {item.reasons.map((r) => (
-                <li key={r} className="text-[11px] leading-snug text-faint">
+                <li key={r} className="text-[11.5px] leading-snug text-muted">
                   · {r}
                 </li>
               ))}
             </ul>
           </details>
         ) : (
-          <span className="text-[11px] text-faint">
+          <span className="text-[11px] text-muted">
             {warningCount > 0 ? `${warningCount} disclosure${warningCount === 1 ? "" : "s"}` : ""}
           </span>
         )}
-        <Link to={`/call/${call.id}`} className="text-[11px] text-muted hover:text-accent">
-          open call →
-        </Link>
+
+        <div className="flex shrink-0 items-center gap-2.5 text-[11px]">
+          <Link to={`/u/${author.handle}`} className="text-muted hover:text-ink focus-ring">
+            @{author.handle}
+            {author.verified && <span className="ml-0.5 text-accent">✓</span>}
+          </Link>
+          {circle && (
+            <Link to={`/c/${circle.slug}`} className="text-muted hover:text-ink focus-ring">
+              {circle.name}
+            </Link>
+          )}
+          <Link to={`/call/${call.id}`} className="text-muted hover:text-accent focus-ring">
+            open call →
+          </Link>
+        </div>
       </div>
     </article>
   );

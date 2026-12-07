@@ -1,11 +1,14 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, pct, useAsync } from "../api.ts";
 import CallCard from "../components/CallCard.tsx";
-import { Card, Empty, Pill, ScoreBadge, SectionTitle, Spinner, Stat } from "../components/ui.tsx";
+import { Card, Empty, Pill, ScoreBadge, scoreTone, SectionTitle, Spinner, Stat } from "../components/ui.tsx";
 
 export default function CircleDetail() {
   const { slug } = useParams();
-  const { data, loading, error } = useAsync(() => api.circle(slug!), [slug]);
+  const { data, loading, error, reload } = useAsync(() => api.circle(slug!), [slug]);
+  const [joining, setJoining] = useState(false);
+  const [joinNote, setJoinNote] = useState<string | null>(null);
 
   if (loading) return <Spinner label="Loading circle" />;
   if (error || !data) {
@@ -14,44 +17,74 @@ export default function CircleDetail() {
 
   const { circle, members, calls, alpha, leaderboard, record, isMember } = data;
 
+  const join = async () => {
+    setJoining(true);
+    setJoinNote(null);
+    try {
+      const res = await api.joinCircle(circle.slug);
+      if (res.joined) reload();
+      else setJoinNote(res.note ?? "This circle cannot be joined directly.");
+    } catch (err) {
+      setJoinNote(err instanceof Error ? err.message : "could not join");
+    } finally {
+      setJoining(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-[1080px]">
-      <Link to="/circles" className="text-[11.5px] text-faint hover:text-muted">
+      <Link to="/circles" className="text-[11.5px] text-muted hover:text-ink">
         ← circles
       </Link>
 
       <header className="mt-3 border-b border-line pb-4">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-ink">{circle.name}</h1>
+          <h1 className="min-w-0 text-[22px] font-semibold tracking-[-0.015em] text-ink">{circle.name}</h1>
           {circle.paid && <Pill tone="warn">PAID ${circle.priceUsd}/MO</Pill>}
           {isMember ? <Pill tone="accent">MEMBER</Pill> : <Pill>NOT A MEMBER</Pill>}
           <ScoreBadge record={record} />
+          {!isMember && (
+            <button
+              onClick={join}
+              disabled={joining}
+              className="ml-auto rounded-lg bg-ink px-3 py-1.5 text-[12.5px] font-medium text-black transition-colors hover:bg-white focus-ring disabled:opacity-60"
+            >
+              {joining ? "Joining…" : circle.paid ? `Subscribe $${circle.priceUsd}/mo` : "Join circle"}
+            </button>
+          )}
         </div>
+        {joinNote && (
+          <p aria-live="polite" className="mt-2 text-[11.5px] leading-snug text-warn">
+            {joinNote}
+          </p>
+        )}
         <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-muted">{circle.description}</p>
-        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[11.5px] text-faint">
+        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[11.5px] text-muted">
           <span>
-            <span className="num text-muted">{members.length}</span> / {circle.memberCap} members
+            <span className="num text-ink">{members.length}</span> / {circle.memberCap} members
           </span>
           <span>
-            <span className="num text-muted">{record.eligibleCalls}</span> scored calls
+            <span className="num text-ink">{record.eligibleCalls}</span> scored calls
           </span>
           <span>
-            hit rate <span className="num text-muted">{record.hitRate == null ? "—" : `${(record.hitRate * 100).toFixed(0)}%`}</span>
+            hit rate <span className="num text-ink">{record.hitRate == null ? "—" : `${(record.hitRate * 100).toFixed(0)}%`}</span>
           </span>
         </div>
       </header>
 
       {alpha.length > 0 && (
-        <div className="mt-4 rounded-xl border border-accent/25 bg-accent/[0.06] px-4 py-3">
+        <div className="mt-4 rounded-xl border border-line bg-surface px-4 py-3">
           <div className="flex items-center gap-2">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-            <span className="text-[11px] font-medium uppercase tracking-[0.09em] text-accent">Circle Alpha</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-muted" />
+            <span className="text-[11px] font-medium uppercase tracking-[0.09em] text-muted">
+              Circle Alpha · signal, not endorsement
+            </span>
           </div>
           {alpha.map((signal) => (
-            <div key={signal.tokenMint} className="mt-2">
+            <div key={`${signal.tokenMint}:${signal.circleId ?? ""}`} className="mt-2">
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="num text-[14px] font-semibold text-ink">{signal.tokenSymbol}</span>
-                <span className="text-[12px] text-accent">
+                <span className="text-[12px] text-muted">
                   {signal.memberCount} distinct members called it inside {signal.windowHours}h
                 </span>
               </div>
@@ -64,7 +97,7 @@ export default function CircleDetail() {
               </div>
             </div>
           ))}
-          <p className="mt-1.5 text-[10.5px] text-faint">
+          <p className="mt-1.5 text-[11px] text-muted">
             One call per member counts. Repeated posts from a single person cannot manufacture consensus.
           </p>
         </div>
@@ -99,11 +132,21 @@ export default function CircleDetail() {
                       <span className="truncate text-[12.5px] text-ink">@{m.handle}</span>
                       {m.role !== "member" && <span className="text-[9.5px] uppercase tracking-wide text-faint">{m.role}</span>}
                     </div>
-                    <div className="text-[10.5px] text-faint">
+                    <div className="text-[10.5px] text-muted">
                       {m.sampleSufficient ? `${m.eligibleCalls} scored · ${((m.hitRate ?? 0) * 100).toFixed(0)}% hit` : "unproven"}
                     </div>
                   </div>
-                  <span className={`num text-[12px] ${m.score == null ? "text-faint" : m.score >= 55 ? "text-accent" : m.score >= 45 ? "text-muted" : "text-danger"}`}>
+                  <span
+                    className={`num text-[12px] ${
+                      m.score == null
+                        ? "text-muted"
+                        : scoreTone(m.score) === "accent"
+                          ? "text-accent"
+                          : scoreTone(m.score) === "danger"
+                            ? "text-danger"
+                            : "text-ink"
+                    }`}
+                  >
                     {m.score == null ? "—" : m.score.toFixed(0)}
                   </span>
                 </Link>

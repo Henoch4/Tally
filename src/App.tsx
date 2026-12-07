@@ -6,6 +6,7 @@ import CallDetail from "./pages/CallDetail.tsx";
 import Circles from "./pages/Circles.tsx";
 import CircleDetail from "./pages/CircleDetail.tsx";
 import Packets from "./pages/Packets.tsx";
+import NewCall from "./pages/NewCall.tsx";
 import ProfilePage from "./pages/Profile.tsx";
 import { Spinner } from "./components/ui.tsx";
 
@@ -29,6 +30,20 @@ const NAV = [
   { to: "/packets", label: "Packets" },
 ];
 
+function NotFound() {
+  return (
+    <div className="mx-auto max-w-md py-16 text-center">
+      <div className="text-[15px] font-medium text-ink">This page does not exist</div>
+      <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
+        Nothing lives at that address. The feed does.
+      </p>
+      <Link to="/" className="mt-4 inline-block text-[12.5px] text-accent hover:underline focus-ring">
+        Back to the feed →
+      </Link>
+    </div>
+  );
+}
+
 function Wordmark() {
   return (
     <Link to="/" className="group flex items-center gap-2.5 focus-ring rounded">
@@ -45,6 +60,7 @@ function Wordmark() {
 export default function App() {
   const { data: boot, loading, error, reload } = useAsync<Bootstrap>(() => api.bootstrap(), []);
   const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const location = useLocation();
 
   // Route changes start at the top; carrying scroll position across pages makes
@@ -78,9 +94,12 @@ export default function App() {
   const switchTo = async (handle: string) => {
     if (handle === boot.me.handle) return;
     setSwitching(true);
+    setSwitchError(null);
     try {
       await api.switchUser(handle);
       reload();
+    } catch (err) {
+      setSwitchError(err instanceof Error ? err.message : "could not switch identity");
     } finally {
       setSwitching(false);
     }
@@ -93,7 +112,14 @@ export default function App() {
           <aside className="sticky top-0 hidden h-screen w-[216px] shrink-0 flex-col border-r border-line px-4 py-5 md:flex">
             <Wordmark />
 
-            <nav className="mt-7 space-y-0.5">
+            <Link
+              to="/new"
+              className="mt-6 block rounded-lg bg-accent px-2.5 py-2 text-center text-[12.5px] font-medium text-black transition-colors hover:bg-accent/90 focus-ring"
+            >
+              Post a call
+            </Link>
+
+            <nav className="mt-3 space-y-0.5">
               {NAV.map((item) => (
                 <NavLink
                   key={item.to}
@@ -133,6 +159,14 @@ export default function App() {
                     <span className="num text-[11px] text-faint">{circle.memberCount}</span>
                   </Link>
                 ))}
+                {boot.circles.length > 4 && (
+                  <Link
+                    to="/circles"
+                    className="block rounded-lg px-2.5 py-1 text-[11.5px] text-muted hover:bg-white/[0.025] hover:text-ink"
+                  >
+                    All {boot.circles.length} circles →
+                  </Link>
+                )}
               </div>
             </div>
 
@@ -151,11 +185,22 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-                <p className="mt-1.5 text-[10.5px] leading-snug text-faint">
+                <p className="mt-1.5 text-[10.5px] leading-snug text-muted">
                   Demo identity switch — needed to test claim limits and follows as different people.
                 </p>
+                {boot.sessionReset && (
+                  <p className="mt-1.5 text-[10.5px] leading-snug text-warn">
+                    Your previous identity no longer exists (the demo data was reset). You are browsing as
+                    @{boot.me.handle}.
+                  </p>
+                )}
+                {switchError && (
+                  <p aria-live="polite" className="mt-1.5 text-[10.5px] leading-snug text-danger">
+                    {switchError}
+                  </p>
+                )}
               </div>
-              <p className="px-1 text-[10.5px] leading-relaxed text-faint">
+              <p className="px-1 text-[11.5px] leading-relaxed text-muted">
                 Non-custodial. Tally never holds keys and never signs a transaction.
               </p>
             </div>
@@ -166,8 +211,10 @@ export default function App() {
               <Wordmark />
               <select
                 value={boot.me.handle}
+                disabled={switching}
+                aria-label="Acting as"
                 onChange={(e) => switchTo(e.target.value)}
-                className="rounded-md border border-line bg-raised px-2 py-1 text-[12px] text-ink"
+                className="rounded-md border border-line bg-raised px-2 py-1 text-[12px] text-ink focus-ring"
               >
                 {boot.identities.map((i) => (
                   <option key={i.id} value={i.handle}>
@@ -180,10 +227,12 @@ export default function App() {
             <Routes>
               <Route path="/" element={<Feed />} />
               <Route path="/call/:id" element={<CallDetail />} />
+              <Route path="/new" element={<NewCall />} />
               <Route path="/circles" element={<Circles />} />
               <Route path="/c/:slug" element={<CircleDetail />} />
               <Route path="/packets" element={<Packets />} />
               <Route path="/u/:handle" element={<ProfilePage />} />
+              <Route path="*" element={<NotFound />} />
             </Routes>
           </main>
         </div>
@@ -201,7 +250,12 @@ export default function App() {
               {item.label}
             </NavLink>
           ))}
-          <NavLink to={`/u/${boot.me.handle}`} className="flex-1 py-3 text-center text-[11.5px] text-faint">
+          <NavLink
+            to={`/u/${boot.me.handle}`}
+            className={({ isActive }) =>
+              `flex-1 py-3 text-center text-[11.5px] ${isActive ? "text-accent" : "text-faint"}`
+            }
+          >
             Record
           </NavLink>
         </nav>

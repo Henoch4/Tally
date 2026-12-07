@@ -133,7 +133,9 @@ export function computeTrackRecord(calls: Call[], now: number = Date.now()): Tra
       excluded.open++;
       continue;
     }
-    if (SIZE_WEIGHT[call.sizeBand] === 0) {
+    // `> 0` rather than `=== 0`: an unknown band would otherwise get weight
+    // undefined, turn totalWeight into NaN, and poison the entire score.
+    if (!(SIZE_WEIGHT[call.sizeBand] > 0)) {
       excluded.dust++;
       continue;
     }
@@ -158,7 +160,7 @@ export function computeTrackRecord(calls: Call[], now: number = Date.now()): Tra
   }));
 
   const wins = scored.filter((s) => s.pnlPct > 0);
-  const losses = scored.filter((s) => s.pnlPct <= 0);
+  const losses = scored.filter((s) => s.pnlPct < 0);
 
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
@@ -185,7 +187,9 @@ export function computeTrackRecord(calls: Call[], now: number = Date.now()): Tra
   return {
     eligibleCalls: scored.length,
     hits: wins.length,
-    misses: losses.length,
+    // Flats count as non-wins in the denominator but are not losses, so a
+    // breakeven call cannot drag avgLossPct around.
+    misses: scored.length - wins.length,
     hitRate: scored.length ? wins.length / scored.length : null,
     avgWinPct,
     avgLossPct,

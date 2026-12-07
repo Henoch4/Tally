@@ -1,10 +1,10 @@
 import { Hono } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { serveStatic } from "hono/bun";
 import { cmd, db, q } from "./db.ts";
-import { evaluateCall, validateCallInput, MIN_THESIS_CHARS } from "./domain/calls.ts";
-import { computeTrackRecord } from "./domain/trackRecord.ts";
-import { detectCircleAlpha } from "./domain/circleAlpha.ts";
+import { evaluateCall, validateCallInput } from "./domain/calls.ts";
+import { computeTrackRecord, type TrackRecord } from "./domain/trackRecord.ts";
+import { detectAlphaByCircle } from "./domain/circleAlpha.ts";
 import { buildPreTradeCard } from "./domain/pretrade.ts";
 import { rankFeed } from "./domain/rank.ts";
 import { canClaimPacket } from "./domain/packets.ts";
@@ -17,28 +17,69 @@ const app = new Hono();
 const COOKIE = "tally_id";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const SOL_DECIMALS = 9;
+const MAX_ORDER_USD = 100_000;
+const MAX_DECLARED_LIQUIDITY_USD = 50_000_000;
+
+/**
+ * The identity switcher is a demo affordance, not authentication. It is on by
+ * default for local work and can be turned off with TALLY_DEMO_SWITCH=0 so a
+ * deployed instance cannot let anyone become anyone.
+ */
+const DEMO_SWITCH = process.env.TALLY_DEMO_SWITCH !== "0";
 
 const rid = (p: string) => `${p}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
-function currentIdentity(c: any): Identity {
+/** Returns null when there is no valid session and no identity to fall back to. */
+function currentIdentity(c: any): Identity | null {
   const cookieId = getCookie(c, COOKIE);
-  const fromCookie = cookieId ? q.identity(cookieId) : null;
-  if (fromCookie) return fromCookie;
-  const fallback = q.identityByHandle("tngl") ?? q.identities()[0]!;
-  setCookie(c, COOKIE, fallback.id, { path: "/", httpOnly: true, sameSite: "Lax", maxAge: 60 * 60 * 24 * 365 });
+  if (cookieId) {
+    const fromCookie = q.identity(cookieId);
+    if (fromCookie) return fromCookie;
+    // The cookie names an identity that no longer exists. Never keep serving
+    // the old id, and never pretend the caller is still that person — but do
+    // start a clean session, because a permanent 401 would brick the browser
+    // with no way to recover.
+    deleteCookie(c, COOKIE, { path: "/" });
+    (c as any).set("sessionReset", true);
+  }
+  const fallback = q.identityByHandle("tngl") ?? q.identities()[0] ?? null;
+  if (!fallback) return null;
+  setCookie(c, COOKIE, fallback.id, {
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+    maxAge: 60 * 60 * 24 * 365,
+  });
   return fallback;
 }
+
+function requireIdentity(c: any): Identity | Response {
+  const me = currentIdentity(c);
+  if (!me) return c.json({ error: "no identities exist — run bun run seed first" }, 401);
+  return me;
+}
+
+const isIdentity = (v: Identity | Response): v is Identity => !(v instanceof Response);
 
 function maskAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
 
-function recordFor(authorId: string) {
-  return computeTrackRecord(q.callsByAuthor(authorId));
+/** Per-request memo: a track record is a full table scan, and the feed asks for
+ *  one per row. Computing it once per author per request keeps this linear. */
+function recordCache() {
+  const cache = new Map<string, TrackRecord>();
+  return (authorId: string): TrackRecord => {
+    const hit = cache.get(authorId);
+    if (hit) return hit;
+    const record = computeTrackRecord(q.callsByAuthor(authorId));
+    cache.set(authorId, record);
+    return record;
+  };
 }
 
-function publicIdentity(identity: Identity, viewerId?: string) {
-  const record = recordFor(identity.id);
+function publicIdentity(identity: Identity, viewerId: string, records = recordCache()) {
+  const record = records(identity.id);
   const wallets = q.wallets(identity.id);
   return {
     id: identity.id,
@@ -60,7 +101,22 @@ function publicIdentity(identity: Identity, viewerId?: string) {
   };
 }
 
-function callView(call: Call, viewer: Identity, now = Date.now()) {
+/**
+ * One access rule, used by every read path. `private` is author-only and
+ * `circle` is member-only; anything else is public. Filtering by
+ * `visibility !== 'private'` alone leaked circle calls to the whole internet.
+ */
+function canView(call: Call, viewer: Identity): boolean {
+  if (call.authorId === viewer.id) return true;
+  if (call.visibility === "private") return false;
+  if (call.visibility === "circle") {
+    if (!call.circleId) return false;
+    return q.members(call.circleId).some((m) => m.identityId === viewer.id);
+  }
+  return true;
+}
+
+function callView(call: Call, viewer: Identity, records = recordCache(), now = Date.now()) {
   const author = q.identity(call.authorId)!;
   const circle = call.circleId ? q.circle(call.circleId) : null;
   return {
@@ -71,19 +127,31 @@ function callView(call: Call, viewer: Identity, now = Date.now()) {
       displayName: author.displayName,
       verified: author.verified,
     },
-    authorRecord: recordFor(author.id),
+    authorRecord: records(author.id),
     circle: circle ? { id: circle.id, slug: circle.slug, name: circle.name } : null,
     pretrade: buildPreTradeCard(call, now),
-    canView: call.visibility !== "private" || call.authorId === viewer.id,
+    canView: canView(call, viewer),
   };
+}
+
+/** Verified wallets keyed by author, so consensus counts people rather than accounts. */
+function verifiedWalletByAuthor(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const identity of q.identities()) {
+    const wallet = q.wallets(identity.id).find((w) => w.verifiedAt !== null);
+    if (wallet) out.set(identity.id, wallet.address);
+  }
+  return out;
 }
 
 /* --------------------------------- session -------------------------------- */
 
 app.get("/api/bootstrap", (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const records = recordCache();
   return c.json({
-    me: publicIdentity(me, me.id),
+    me: publicIdentity(me, me.id, records),
     identities: q.identities().map((i) => ({
       id: i.id,
       handle: i.handle,
@@ -95,42 +163,71 @@ app.get("/api/bootstrap", (c) => {
       memberCount: q.members(circle.id).length,
     })),
     follows: q.follows(me.id),
+    demo: { identitySwitch: DEMO_SWITCH },
+    sessionReset: Boolean((c as any).get("sessionReset")),
     serverTime: Date.now(),
   });
 });
 
 app.post("/api/session", async (c) => {
+  if (!DEMO_SWITCH) {
+    return c.json(
+      { error: "identity switching is disabled; sign in with a linked wallet instead" },
+      403,
+    );
+  }
   const body = await c.req.json().catch(() => ({}));
   const identity = q.identityByHandle(String(body.handle ?? ""));
   if (!identity) return c.json({ error: "unknown handle" }, 404);
-  setCookie(c, COOKIE, identity.id, { path: "/", httpOnly: true, sameSite: "Lax", maxAge: 60 * 60 * 24 * 365 });
-  return c.json({ me: publicIdentity(identity, identity.id) });
+  setCookie(c, COOKIE, identity.id, {
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+    maxAge: 60 * 60 * 24 * 365,
+  });
+  return c.json({ me: publicIdentity(identity, identity.id), demo: true });
 });
 
 /* ---------------------------------- feed ---------------------------------- */
 
 app.get("/api/feed", (c) => {
-  const me = currentIdentity(c);
-  const calls = q.publicCalls().filter((call) => call.visibility !== "private");
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
 
+  const records = recordCache();
+  // The main feed is the public tier. Circle calls live inside their circle,
+  // private calls only in their author's own view.
+  const visible = q.calls().filter((call) => call.visibility === "public");
   const identities = new Map(q.identities().map((i) => [i.id, i]));
-  const records = new Map(q.identities().map((i) => [i.id, computeTrackRecord(q.callsByAuthor(i.id))]));
 
-  // Consensus is computed globally across the calls the viewer can see.
-  const alpha = detectCircleAlpha(calls, identities);
-  const ranked = rankFeed(calls, records, alpha);
+  const membersByCircle = new Map<string, Set<string>>();
+  const circleNames = new Map<string, string>();
+  for (const circle of q.circles()) {
+    membersByCircle.set(circle.id, new Set(q.members(circle.id).map((m) => m.identityId)));
+    circleNames.set(circle.id, circle.name);
+  }
+
+  const alpha = detectAlphaByCircle(
+    visible,
+    membersByCircle,
+    circleNames,
+    identities,
+    undefined,
+    verifiedWalletByAuthor(),
+  );
+  const ranked = rankFeed(visible, new Map(q.identities().map((i) => [i.id, records(i.id)])), alpha);
 
   return c.json({
     items: ranked.map((item) => ({
-      ...callView(item.call, me),
+      ...callView(item.call, me, records),
       score: item.score,
       reasons: item.reasons,
     })),
     alpha: alpha.slice(0, 4),
     stats: {
-      openCalls: calls.filter((c2) => c2.status === "open").length,
-      invalidated: calls.filter((c2) => c2.status === "invalidated").length,
-      resolved: calls.filter((c2) => c2.status !== "open").length,
+      openCalls: visible.filter((c2) => c2.status === "open").length,
+      invalidated: visible.filter((c2) => c2.status === "invalidated").length,
+      resolved: visible.filter((c2) => c2.status !== "open").length,
     },
   });
 });
@@ -138,12 +235,11 @@ app.get("/api/feed", (c) => {
 /* ---------------------------------- calls --------------------------------- */
 
 app.get("/api/calls/:id", (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const call = q.call(c.req.param("id"));
   if (!call) return c.json({ error: "not found" }, 404);
-  if (call.visibility === "private" && call.authorId !== me.id) {
-    return c.json({ error: "private" }, 403);
-  }
+  if (!canView(call, me)) return c.json({ error: "not visible to you" }, 403);
   return c.json({
     ...callView(call, me),
     updates: q.updates(call.id),
@@ -151,9 +247,11 @@ app.get("/api/calls/:id", (c) => {
 });
 
 app.post("/api/calls", async (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
 
+  const declaredLiquidity = Number(body.liquidityUsd ?? 250_000);
   const input = {
     tokenMint: String(body.tokenMint ?? ""),
     tokenSymbol: String(body.tokenSymbol ?? "").toUpperCase().slice(0, 10),
@@ -171,7 +269,26 @@ app.post("/api/calls", async (c) => {
   };
 
   const validation = validateCallInput(input as any);
-  if (!validation.ok) return c.json({ error: "invalid call", details: validation.errors }, 400);
+  const errors = validation.ok ? [] : [...validation.errors];
+
+  // Circle calls must name a circle this identity actually belongs to. Without
+  // this, a stranger can post into any circle, and an unknown id hits the FK.
+  if (input.visibility === "circle" && input.circleId) {
+    const circle = q.circle(String(input.circleId));
+    if (!circle) {
+      errors.push("that circle does not exist");
+    } else if (!q.members(circle.id).some((m) => m.identityId === me.id)) {
+      errors.push("you are not a member of that circle");
+    }
+  }
+
+  if (!Number.isFinite(declaredLiquidity) || declaredLiquidity <= 0) {
+    errors.push("liquidity must be a positive USD figure");
+  } else if (declaredLiquidity > MAX_DECLARED_LIQUIDITY_USD) {
+    errors.push(`liquidity above $${MAX_DECLARED_LIQUIDITY_USD.toLocaleString()} cannot be self-declared`);
+  }
+
+  if (errors.length > 0) return c.json({ error: "invalid call", details: errors }, 400);
 
   const now = Date.now();
   const id = rid("cal");
@@ -189,14 +306,14 @@ app.post("/api/calls", async (c) => {
     input.invalidationPriceUsd,
     input.targetPriceUsd,
     input.visibility,
-    input.circleId,
+    input.visibility === "circle" ? input.circleId : null,
     input.paidPromotion ? 1 : 0,
     input.promotionNote,
     "open",
     input.entryPriceUsd,
     null,
     0,
-    Number(body.liquidityUsd ?? 250_000),
+    declaredLiquidity,
     null,
     null,
     0,
@@ -207,7 +324,9 @@ app.post("/api/calls", async (c) => {
     rid("upd"),
     id,
     "thesis-update",
-    `Call opened by @${me.handle}: ${input.sizeBand} ${input.tokenSymbol}, ${input.horizon} horizon, invalidation $${input.invalidationPriceUsd}.`,
+    `Call opened by @${me.handle}: ${input.sizeBand} ${input.tokenSymbol}, ${input.horizon} horizon, invalidation $${Number(
+      input.invalidationPriceUsd,
+    ).toPrecision(4)}.`,
     input.entryPriceUsd,
     1,
     now,
@@ -235,21 +354,48 @@ app.get("/api/circles", (c) => {
   });
 });
 
-app.get("/api/circles/:slug", (c) => {
-  const me = currentIdentity(c);
+/* --------------------------------- circles -------------------------------- */
+
+app.post("/api/circles/:slug/join", (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const circle = q.circleBySlug(c.req.param("slug"));
   if (!circle) return c.json({ error: "not found" }, 404);
 
+  if (q.members(circle.id).some((m) => m.identityId === me.id)) {
+    return c.json({ joined: true, note: "You are already a member." });
+  }
+  if (circle.visibility === "request") {
+    return c.json({ joined: false, note: "This circle is by request — join requests are not wired up in this MVP." });
+  }
+  if (circle.paid) {
+    // Paid checkout needs a payment rail this MVP does not have. Say so rather
+    // than pretending the subscription succeeded.
+    return c.json({ joined: false, note: `Paid circles need checkout — not wired up in this MVP. $${circle.priceUsd}/mo.` });
+  }
+  if (q.members(circle.id).length >= circle.memberCap) {
+    return c.json({ joined: false, note: "This circle is full." });
+  }
+
+  cmd.insertMember.run(circle.id, me.id, "member", Date.now());
+  return c.json({ joined: true, note: null });
+});
+
+app.get("/api/circles/:slug", (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+
+  const records = recordCache();
   const members = q.members(circle.id);
   const identities = new Map(q.identities().map((i) => [i.id, i]));
-  const calls = q.callsByCircle(circle.id).filter(
-    (call) => call.visibility !== "private" || call.authorId === me.id,
-  );
+  const calls = q.callsByCircle(circle.id).filter((call) => canView(call, me));
 
   const leaderboard = members
     .map((m) => {
       const identity = identities.get(m.identityId)!;
-      const record = computeTrackRecord(q.callsByAuthor(m.identityId));
+      const record = records(m.identityId);
       return {
         identityId: m.identityId,
         handle: identity.handle,
@@ -263,6 +409,8 @@ app.get("/api/circles/:slug", (c) => {
     })
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
 
+  const memberIds = new Set(members.map((m) => m.identityId));
+
   return c.json({
     circle,
     members: members.map((m) => ({
@@ -270,33 +418,52 @@ app.get("/api/circles/:slug", (c) => {
       handle: identities.get(m.identityId)?.handle,
       displayName: identities.get(m.identityId)?.displayName,
     })),
-    calls: calls.map((call) => callView(call, me)),
-    alpha: detectCircleAlpha(calls, identities),
+    calls: calls.map((call) => callView(call, me, records)),
+    alpha: detectAlphaByCircle(
+      calls,
+      new Map([[circle.id, memberIds]]),
+      new Map([[circle.id, circle.name]]),
+      identities,
+      undefined,
+      verifiedWalletByAuthor(),
+    ),
     leaderboard,
     record: circleRecord(circle.id),
-    isMember: members.some((m) => m.identityId === me.id),
+    isMember: memberIds.has(me.id),
   });
 });
 
 /* --------------------------------- packets -------------------------------- */
 
 app.get("/api/packets", (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const records = recordCache();
   const myClaims = q.claimsBy(me.id);
+  const myCircleIds = new Set(q.circlesFor(me.id).map((m) => m.circleId));
+
   return c.json({
     items: q.packets().map((packet) => {
       const circle = packet.circleId ? q.circle(packet.circleId) : null;
       const creator = q.identity(packet.creatorId);
-      const check = canClaimPacket(packet, me, myClaims, packet.rules.answer ?? null);
+      // The claimer's answer is not known yet, so the server cannot honestly
+      // report a quiz packet as claimable. It never sends the answer either.
+      const check = canClaimPacket(packet, me, myClaims, null);
+      const { answer: _answer, ...publicRules } = packet.rules as Record<string, unknown>;
+      const membershipBlock =
+        packet.circleId && !myCircleIds.has(packet.circleId)
+          ? `This packet is for members of ${circle?.name ?? "a circle"} only.`
+          : null;
       return {
         ...packet,
+        rules: publicRules,
         circle: circle ? { slug: circle.slug, name: circle.name } : null,
         creatorHandle: creator?.handle ?? "unknown",
-        creatorRecord: creator ? recordFor(creator.id) : null,
+        creatorRecord: creator ? records(creator.id) : null,
         slotsLeft: Math.max(0, packet.slots - packet.claimedCount),
-        claimable: check.ok,
-        claimReason: check.reason,
-        perSlot: packet.totalAmount / packet.slots,
+        claimable: check.ok && !membershipBlock,
+        claimReason: membershipBlock ?? check.reason,
+        perSlot: packet.slots > 0 ? packet.totalAmount / packet.slots : 0,
       };
     }),
     myClaims,
@@ -304,48 +471,72 @@ app.get("/api/packets", (c) => {
 });
 
 app.post("/api/packets/:id/claim", async (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const packet = q.packet(c.req.param("id"));
   if (!packet) return c.json({ error: "not found" }, 404);
 
+  if (packet.circleId && !q.circlesFor(me.id).some((m) => m.circleId === packet.circleId)) {
+    return c.json({ error: "this packet is for circle members only" }, 403);
+  }
+
   const body = await c.req.json().catch(() => ({}));
-  const check = canClaimPacket(packet, me, q.claimsBy(me.id), body.answer ?? null);
-  if (!check.ok) return c.json({ error: check.reason }, 400);
+  const answer = body.answer == null ? null : String(body.answer);
 
-  cmd.insertClaim.run(rid("clm"), packet.id, me.id, check.amount, 1, Date.now());
-  cmd.claimSlot.run(packet.id);
+  // Re-read and write inside one transaction: two requests arriving together
+  // must not both see the last free slot. The unique index is the backstop.
+  try {
+    const result = db.transaction(() => {
+      const fresh = q.packet(packet.id);
+      if (!fresh) return { ok: false as const, reason: "not found", status: 404 as const };
+      const check = canClaimPacket(fresh, me, q.claimsBy(me.id), answer);
+      if (!check.ok) return { ok: false as const, reason: check.reason, status: 400 as const };
+      cmd.insertClaim.run(rid("clm"), fresh.id, me.id, check.amount, 1, Date.now());
+      cmd.claimSlot.run(fresh.id);
+      return { ok: true as const, amount: check.amount };
+    })();
 
-  return c.json({
-    claimed: check.amount,
-    simulated: true,
-    note: "Claims are ledgered in this MVP; no token transfer is signed or broadcast.",
-  });
+    if (!result.ok) return c.json({ error: result.reason }, result.status);
+
+    return c.json({
+      claimed: result.amount,
+      simulated: true,
+      note: "Claims are ledgered in this MVP; no token transfer is signed or broadcast.",
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes("UNIQUE")) {
+      return c.json({ error: "You have already claimed from this packet." }, 400);
+    }
+    throw err;
+  }
 });
 
 /* -------------------------------- profiles -------------------------------- */
 
 app.get("/api/profiles/:handle", (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const identity = q.identityByHandle(c.req.param("handle"));
   if (!identity) return c.json({ error: "not found" }, 404);
 
-  const record = recordFor(identity.id);
-  const calls = q.callsByAuthor(identity.id).filter(
-    (call) => call.visibility !== "private" || call.authorId === me.id,
-  );
+  const records = recordCache();
+  const record = records(identity.id);
+  const calls = q.callsByAuthor(identity.id).filter((call) => canView(call, me));
   const isFollowing = q.follows(me.id).some((f) => f.followeeId === identity.id);
 
   return c.json({
-    profile: publicIdentity(identity, me.id),
+    profile: publicIdentity(identity, me.id, records),
     record,
-    calls: calls.map((call) => callView(call, me)),
+    calls: calls.map((call) => callView(call, me, records)),
     isFollowing,
     isSelf: identity.id === me.id,
   });
 });
 
 app.post("/api/follow", async (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
   const target = q.identityByHandle(String(body.handle ?? ""));
   if (!target) return c.json({ error: "unknown handle" }, 404);
@@ -365,13 +556,15 @@ let lastRefresh = 0;
 const priceCache = new Map<string, { price: number; at: number; source: string }>();
 
 app.post("/api/prices/refresh", async (c) => {
-  // Debounce: this endpoint hits public APIs, so once a minute is plenty.
+  // Stamp *before* the await. Stamping after it means every concurrent caller
+  // passes the guard and they all stampede the public APIs together.
   if (Date.now() - lastRefresh < 20_000) {
     return c.json({ throttled: true, updated: 0, cache: Object.fromEntries(priceCache) });
   }
+  lastRefresh = Date.now();
+
   const mints = [...new Set(q.calls().map((call) => call.tokenMint))];
   const prices = await fetchPrices(mints);
-  lastRefresh = Date.now();
 
   const now = Date.now();
   let resolved = 0;
@@ -403,10 +596,20 @@ app.get("/api/prices", (c) => {
 });
 
 app.get("/api/quote", async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+
   const callId = c.req.query("callId");
-  const usd = Number(c.req.query("usd") ?? 25);
+  const rawUsd = Number(c.req.query("usd") ?? 25);
+  if (!Number.isFinite(rawUsd) || rawUsd <= 0 || rawUsd > MAX_ORDER_USD) {
+    return c.json({ error: `order size must be between $1 and $${MAX_ORDER_USD.toLocaleString()}` }, 400);
+  }
+  const usd = rawUsd;
+
   const call = callId ? q.call(callId) : null;
   if (!call) return c.json({ error: "unknown call" }, 404);
+  // Same access rule as the call page: a quote hands out the mint and a deeplink.
+  if (!canView(call, me)) return c.json({ error: "not visible to you" }, 403);
 
   let solPrice = priceCache.get(SOL_MINT)?.price ?? 0;
   if (!solPrice) {
@@ -440,24 +643,27 @@ app.get("/api/quote", async (c) => {
 /* --------------------------------- wallets -------------------------------- */
 
 app.post("/api/wallets/nonce", async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
   const address = String(body.address ?? "");
   if (!isValidAddress(address)) return c.json({ error: "not a valid base58 Solana address" }, 400);
-  const nonce = issueNonce(address);
+  const nonce = issueNonce(address, me.id);
   return c.json({ nonce, message: nonce });
 });
 
 app.post("/api/wallets/link", async (c) => {
-  const me = currentIdentity(c);
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
   const address = String(body.address ?? "");
   const signature = String(body.signature ?? "");
 
   if (!isValidAddress(address)) return c.json({ error: "not a valid base58 Solana address" }, 400);
 
-  const nonce = consumeNonce(address);
-  if (!nonce) return c.json({ error: "no pending nonce for this address" }, 400);
-  if (!verifySignature(address, nonce, signature)) {
+  const nonce = consumeNonce(address, me.id);
+  if (!nonce.ok) return c.json({ error: nonce.reason }, 400);
+  if (!verifySignature(address, nonce.nonce, signature)) {
     return c.json({ error: "signature does not match this address" }, 400);
   }
 
@@ -471,14 +677,22 @@ app.post("/api/wallets/link", async (c) => {
 
   const alreadyMine = q.wallets(me.id).some((w) => w.address === address);
   if (!alreadyMine) {
-    cmd.insertWallet.run(
-      rid("wal"),
-      me.id,
-      address,
-      Date.now(),
-      q.wallets(me.id).length === 0 ? 1 : 0,
-      null,
-    );
+    try {
+      cmd.insertWallet.run(
+        rid("wal"),
+        me.id,
+        address,
+        Date.now(),
+        q.wallets(me.id).length === 0 ? 1 : 0,
+        null,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes("UNIQUE")) {
+        return c.json({ error: "that wallet was just linked to another identity" }, 409);
+      }
+      throw err;
+    }
   }
   return c.json({ linked: true, address });
 });
@@ -486,6 +700,10 @@ app.post("/api/wallets/link", async (c) => {
 /* ---------------------------------- misc ---------------------------------- */
 
 app.get("/api/health", (c) => c.json({ ok: true, time: Date.now() }));
+
+// Unknown API paths must not fall through to index.html with a 200 — that turns
+// a typo into a successful request that returns HTML.
+app.all("/api/*", (c) => c.json({ error: "unknown endpoint" }, 404));
 
 // Production: serve the built SPA. In dev, Vite serves it on :5173.
 app.use("/*", serveStatic({ root: "./dist" }));

@@ -30,6 +30,16 @@ export default function Packets() {
         <div className="mt-3 rounded-lg border border-danger/30 bg-danger/5 p-3 text-[12.5px] text-danger">{error}</div>
       )}
 
+      {!loading && !error && (data?.items ?? []).length === 0 && (
+        <div className="mt-5 rounded-xl border border-dashed border-line px-6 py-14 text-center">
+          <div className="text-[14px] font-medium text-ink">No packets are live</div>
+          <p className="mx-auto mt-2 max-w-sm text-[12.5px] leading-relaxed text-muted">
+            A packet is a claimable drop into a circle. When someone seeds one it appears here with its
+            claim rules stated up front.
+          </p>
+        </div>
+      )}
+
       <div className="mt-5 grid gap-3 md:grid-cols-2">
         {(data?.items ?? []).map((packet) => (
           <PacketCard
@@ -93,7 +103,7 @@ function PacketCard({
       <div className="border-b border-line-soft px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <Pill tone={kind.tone}>{kind.label}</Pill>
-          <span className="text-[10.5px] text-faint">{remaining(packet.expiresAt)}</span>
+          <span className="text-[11px] text-muted">{remaining(packet.expiresAt)}</span>
         </div>
         <h3 className="mt-2 text-[13.5px] font-semibold leading-snug text-ink">{packet.title}</h3>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-faint">
@@ -129,7 +139,8 @@ function PacketCard({
         <div>
           <div className="text-[10px] uppercase tracking-[0.08em] text-faint">Per slot</div>
           <div className="num mt-0.5 text-[14px] font-semibold text-ink">
-            {packet.perSlot.toFixed(packet.perSlot < 1 ? 4 : 2)}
+            {packet.perSlot.toFixed(packet.perSlot < 1 ? 4 : 2)}{" "}
+            <span className="text-[11px] font-normal text-muted">{packet.tokenSymbol}</span>
           </div>
         </div>
       </div>
@@ -137,8 +148,11 @@ function PacketCard({
       <div className="mt-auto border-t border-line-soft px-4 py-3">
         {packet.kind === "quiz" && packet.rules.question && (
           <div className="mb-2.5">
-            <p className="text-[11.5px] leading-relaxed text-muted">{packet.rules.question}</p>
+            <label htmlFor={`answer-${packet.id}`} className="text-[11.5px] leading-relaxed text-muted">
+              {packet.rules.question}
+            </label>
             <input
+              id={`answer-${packet.id}`}
               value={answer}
               onChange={(e) => setAnswer(e.target.value)}
               placeholder="Your answer"
@@ -146,6 +160,10 @@ function PacketCard({
               className="mt-1.5 w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink placeholder:text-faint focus-ring"
             />
           </div>
+        )}
+
+        {!claimedAmount && !empty && !packet.claimable && packet.claimReason && (
+          <p className="mb-2 text-[11.5px] leading-snug text-warn">{packet.claimReason}</p>
         )}
 
         {claimedAmount != null ? (
@@ -164,17 +182,14 @@ function PacketCard({
             className={`w-full rounded-lg px-3 py-2 text-[12.5px] font-medium transition-colors focus-ring ${
               !empty && packet.claimable && !needsAnswer
                 ? "bg-ink text-black hover:bg-white"
-                : "cursor-not-allowed border border-line bg-raised text-faint"
+                : "cursor-not-allowed border border-line bg-raised text-muted"
             }`}
           >
             {busy ? "Claiming…" : empty ? "Empty" : needsAnswer ? "Answer to claim" : "Claim"}
           </button>
         )}
 
-        {!claimedAmount && !empty && !packet.claimable && packet.claimReason && (
-          <p className="mt-2 text-[11px] leading-snug text-warn">{packet.claimReason}</p>
-        )}
-        {err && <p className="mt-2 text-[11px] text-danger">{err}</p>}
+        {err && <p className="mt-2 text-[11.5px] text-danger">{err}</p>}
       </div>
     </Card>
   );

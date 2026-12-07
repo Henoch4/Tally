@@ -5,6 +5,7 @@
  */
 import { cmd, db, wipe } from "./db.ts";
 import { fetchPrices } from "./solana/prices.ts";
+import { EXIT_DELAY_MINUTES } from "./domain/pretrade.ts";
 import type { CallStatus, Horizon, SizeBand, Visibility } from "./domain/types.ts";
 
 const NOW = Date.now();
@@ -191,14 +192,10 @@ for (const p of PEOPLE) {
   cmd.insertIdentity.run(identityId, p.handle, p.name, p.bio, createdAt, p.verified ? 1 : 0, p.social);
 
   p.wallets.forEach((w, i) => {
-    cmd.insertWallet.run(
-      id("wal"),
-      identityId,
-      w.address,
-      NOW - p.accountAgeDays * D + H,
-      i === 0 ? 1 : 0,
-      w.outflow ? NOW - 2 * D : null,
-    );
+    // Seeded wallets are NOT verified: no signature was ever checked for them,
+    // and writing a verified_at would put a lie in the column the whole
+    // ownership model rests on.
+    cmd.insertWallet.run(id("wal"), identityId, w.address, null, i === 0 ? 1 : 0, w.outflow ? NOW - 2 * D : null);
   });
 }
 
@@ -315,6 +312,8 @@ interface SeedCall {
   paid?: string | null;
   reducedPct?: number;
   exitedHoursAgo?: number;
+  /** Override the token's default liquidity, e.g. to seed a genuinely thin book. */
+  liq?: number;
   thesisKey: keyof typeof THESES;
 }
 
@@ -341,7 +340,7 @@ const SEED_CALLS: SeedCall[] = [
   { author: "dusk", ticker: "PENGU", ageDays: 1.1, sizeBand: "medium", horizon: "scalp", invalidationPct: 11, targetPct: 33, status: "open", visibility: "public", paid: "Promoted by the project's growth team. Fee disclosed, position unchanged.", thesisKey: "meme" },
 
   // --- Illiquid: never counts toward a record ---
-  { author: "tngl", ticker: "TNSR", ageDays: 11, sizeBand: "medium", horizon: "swing", invalidationPct: 13, targetPct: 30, status: "invalidated", pnlPct: -13, visibility: "public", thesisKey: "infraShort" },
+  { author: "tngl", ticker: "TNSR", ageDays: 11, sizeBand: "medium", horizon: "swing", invalidationPct: 13, targetPct: 30, status: "invalidated", pnlPct: -13, visibility: "public", liq: 18_000, thesisKey: "infraShort" },
 
   // --- Dust: never counts ---
   { author: "dusk", ticker: "BONK", ageDays: 4, sizeBand: "dust", horizon: "scalp", invalidationPct: 20, targetPct: 60, status: "target", pnlPct: 60, visibility: "public", thesisKey: "meme" },
@@ -454,7 +453,7 @@ for (const c of ALL_CALLS) {
     current,
     exitedAt,
     c.reducedPct ?? 0,
-    token.liq,
+    c.liq ?? token.liq,
     exitPrice,
     closedAt,
     c.endorsements ?? 0,
@@ -509,7 +508,7 @@ for (const c of ALL_CALLS) {
       id("upd"),
       callId,
       "exited",
-      `Caller exited the full position ${c.exitedHoursAgo! * 60 | 0} minutes ago. One-tap copies are delayed for ${45} minutes on large and whale positions.`,
+      `Caller exited the full position ${c.exitedHoursAgo! * 60 | 0} minutes ago. One-tap copies are delayed for ${EXIT_DELAY_MINUTES} minutes on large and whale positions.`,
       current,
       1,
       exitedAt,

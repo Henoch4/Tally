@@ -20,6 +20,7 @@ mkdirSync(dirname(DB_PATH), { recursive: true });
 export const db = new Database(DB_PATH, { create: true });
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA foreign_keys = ON;");
+db.exec("PRAGMA busy_timeout = 5000;");
 
 export function migrate(): void {
   db.exec(`
@@ -129,11 +130,15 @@ export function migrate(): void {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS claims_packet ON packet_claims(packet_id);
+    -- One claim per person is a database constraint, not just an application check:
+    -- a race between two requests cannot beat a unique index.
+    CREATE UNIQUE INDEX IF NOT EXISTS claims_one_per_person ON packet_claims(packet_id, identity_id);
 
     CREATE TABLE IF NOT EXISTS wallet_nonces (
       address TEXT PRIMARY KEY,
       nonce TEXT NOT NULL,
-      expires_at INTEGER NOT NULL
+      expires_at INTEGER NOT NULL,
+      identity_id TEXT REFERENCES identities(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS follows (
@@ -144,6 +149,18 @@ export function migrate(): void {
       PRIMARY KEY (follower_id, followee_id)
     );
   `);
+
+  // `CREATE TABLE IF NOT EXISTS` is not a migration: an existing database keeps
+  // its old columns forever. Add columns explicitly so a stale tally.db still
+  // works after a schema change.
+  ensureColumn("wallet_nonces", "identity_id", "identity_id TEXT");
+}
+
+function ensureColumn(table: string, column: string, ddl: string): void {
+  const cols = db.query(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
 }
 
 migrate();
@@ -386,7 +403,6 @@ export const cmd = {
   resolveCall: db.prepare(
     `UPDATE calls SET status = ?, exit_price_usd = ?, closed_at = ?, current_price_usd = ? WHERE id = ?`,
   ),
-  clearAll: db.prepare(`DELETE FROM packet_claims`),
 };
 
 export function wipe(): void {

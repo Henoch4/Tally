@@ -48,14 +48,29 @@ export async function fetchPrices(mints: string[]): Promise<PriceResult[]> {
     }
   }
 
-  // Fallback per-token. Sequenced, not parallel, to stay polite.
-  for (const mint of [...remaining].slice(0, 12)) {
+  // Fallback per-token. Sequenced, not parallel, to stay polite. Every
+  // unresolved mint is attempted, and the ones we could not price are reported
+  // rather than silently dropped — a stale price that nobody knows is stale is
+  // worse than a missing one.
+  const missing: string[] = [];
+  for (const mint of remaining) {
     const data = await getJson(`${DEXSCREENER_URL}/${mint}`);
-    const pair = data?.pairs?.[0];
-    const price = Number(pair?.priceUsd ?? NaN);
+    const pairs: any[] = Array.isArray(data?.pairs) ? data.pairs : [];
+    // The deepest pool, not whichever pair the API happened to list first:
+    // a dust pool must never be the thing that resolves a call.
+    const deepest = pairs
+      .filter((p) => Number.isFinite(Number(p?.priceUsd)) && Number(p.priceUsd) > 0)
+      .sort((a, b) => Number(b?.liquidity?.usd ?? 0) - Number(a?.liquidity?.usd ?? 0))[0];
+    const price = Number(deepest?.priceUsd ?? NaN);
     if (Number.isFinite(price) && price > 0) {
       out.push({ mint, priceUsd: price, source: "dexscreener" });
+    } else {
+      missing.push(mint);
     }
+  }
+
+  if (missing.length > 0) {
+    console.warn(`[prices] no price for ${missing.length} mint(s): ${missing.join(", ")}`);
   }
 
   return out;

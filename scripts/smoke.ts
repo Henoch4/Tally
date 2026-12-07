@@ -143,11 +143,21 @@ ok("creator record is visible on every packet", list.every((p: any) => p.creator
 /* ------------------ claim gates: as an unproven new account --------------- */
 await req("/api/session", { method: "POST", body: JSON.stringify({ handle: "newkid" }) });
 const asNew = await req("/api/packets");
-const gated = (asNew.body?.items ?? []).filter((p: any) => !p.claimable);
-ok("new account is gated on age-limited packets", gated.length > 0, `${gated.length} gated`);
-if (gated[0]) {
-  const attempt = await req(`/api/packets/${gated[0].id}/claim`, { method: "POST", body: JSON.stringify({}) });
-  ok("server refuses the claim (not just the UI)", attempt.status === 400, String(attempt.status));
+const newItems = asNew.body?.items ?? [];
+ok("new account sees no obvious leak of quiz answers", newItems.every((p: any) => p.rules?.answer === undefined));
+
+const ageGated = newItems.find((p: any) => String(p.claimReason ?? "").includes("must be at least"));
+ok("an age-gated packet exists for the new account", Boolean(ageGated), JSON.stringify(newItems.map((p: any) => p.claimReason)));
+if (ageGated) {
+  const attempt = await req(`/api/packets/${ageGated.id}/claim`, { method: "POST", body: JSON.stringify({}) });
+  ok("server refuses the age-gated claim (not just the UI)", attempt.status === 400, String(attempt.status));
+}
+
+const notMine = newItems.find((p: any) => String(p.claimReason ?? "").includes("for members of"));
+ok("a circle-only packet is gated on membership", Boolean(notMine));
+if (notMine) {
+  const attempt = await req(`/api/packets/${notMine.id}/claim`, { method: "POST", body: JSON.stringify({}) });
+  ok("server refuses a non-member claim", attempt.status === 403, String(attempt.status));
 }
 
 /* ------------------- claim gates: as an established account -------------- */
@@ -164,12 +174,22 @@ if (openPacket) {
 
 /* ---------------------------- quiz packet gate --------------------------- */
 const quiz = (asEstablished.body?.items ?? []).find((p: any) => p.kind === "quiz");
+ok("a quiz packet exists", Boolean(quiz));
 if (quiz) {
+  ok("the quiz answer is never sent to the client", quiz.rules?.answer === undefined);
+  ok("an unanswered quiz is not reported as claimable", quiz.claimable === false);
+
+  // Join the quiz's circle through the real endpoint, then answer it.
+  if (quiz.circle?.slug) {
+    const joined = await req(`/api/circles/${quiz.circle.slug}/join`, { method: "POST" });
+    ok("join circle endpoint works", joined.status === 200 && joined.body?.joined === true, JSON.stringify(joined.body));
+  }
+
   const wrongAnswer = await req(`/api/packets/${quiz.id}/claim`, {
     method: "POST",
     body: JSON.stringify({ answer: "definitely not it" }),
   });
-  ok("wrong quiz answer is refused", wrongAnswer.status === 400);
+  ok("wrong quiz answer is refused", wrongAnswer.status === 400, String(wrongAnswer.status));
   const rightAnswer = await req(`/api/packets/${quiz.id}/claim`, {
     method: "POST",
     body: JSON.stringify({ answer: "percentage" }),
@@ -209,6 +229,85 @@ const goodCall = await req("/api/calls", {
   }),
 });
 ok("a well-formed call is accepted", goodCall.status === 201, JSON.stringify(goodCall.body).slice(0, 200));
+
+/* ------------------------- privacy and access rules ------------------------ */
+const privateCall = await req("/api/calls", {
+  method: "POST",
+  body: JSON.stringify({
+    tokenMint: "So11111111111111111111111111111111111111112",
+    tokenSymbol: "SOL",
+    tokenName: "Solana",
+    entryPriceUsd: 200,
+    invalidationPriceUsd: 180,
+    thesis:
+      "This private call exists to test that a private thesis does not leak to anyone but its author, through the feed, the profile, the detail route or the quote endpoint.",
+    visibility: "private",
+    sizeBand: "small",
+    horizon: "swing",
+  }),
+});
+ok("a private call can be created", privateCall.status === 201, JSON.stringify(privateCall.body).slice(0, 160));
+const privateId = privateCall.body?.call?.id;
+
+const badBand = await req("/api/calls", {
+  method: "POST",
+  body: JSON.stringify({
+    tokenMint: "So11111111111111111111111111111111111111112",
+    tokenSymbol: "SOL",
+    entryPriceUsd: 200,
+    invalidationPriceUsd: 180,
+    thesis:
+      "This call has an invented size band, which used to be stored verbatim and poisoned the track record with NaN. It must be rejected at the edge.",
+    visibility: "public",
+    sizeBand: "galactic",
+    horizon: "swing",
+  }),
+});
+ok("an invented size band is rejected", badBand.status === 400, String(badBand.status));
+
+const fatLiquidity = await req("/api/calls", {
+  method: "POST",
+  body: JSON.stringify({
+    tokenMint: "So11111111111111111111111111111111111111112",
+    tokenSymbol: "SOL",
+    entryPriceUsd: 200,
+    invalidationPriceUsd: 180,
+    thesis:
+      "This call declares absurd self-reported liquidity to defeat the illiquidity filter and the thin-book buy block. The server must refuse to accept it.",
+    visibility: "public",
+    sizeBand: "medium",
+    horizon: "swing",
+    liquidityUsd: 1e12,
+  }),
+});
+ok("absurd self-declared liquidity is rejected", fatLiquidity.status === 400, String(fatLiquidity.status));
+
+if (privateId) {
+  const stranger = await req("/api/session", { method: "POST", body: JSON.stringify({ handle: "dusk" }) });
+  ok("switched to a different identity", stranger.status === 200);
+
+  const detail = await req(`/api/calls/${privateId}`);
+  ok("a private call is 403 to a non-author", detail.status === 403, String(detail.status));
+
+  const quote = await req(`/api/quote?callId=${privateId}&usd=25`);
+  ok("a private call's quote is 403 to a non-author", quote.status === 403, String(quote.status));
+
+  const profile = await req("/api/profiles/frontier");
+  ok(
+    "a private call does not appear on the author's public profile",
+    !(profile.body?.calls ?? []).some((item: any) => item.call.id === privateId),
+  );
+
+  await req("/api/session", { method: "POST", body: JSON.stringify({ handle: "frontier" }) });
+  const own = await req(`/api/calls/${privateId}`);
+  ok("the author can still read their own private call", own.status === 200);
+}
+
+const badUsd = await req(`/api/quote?callId=${privateId ?? "none"}&usd=-50`);
+ok("a negative order size is rejected", badUsd.status === 400, String(badUsd.status));
+
+const unknownApi = await req("/api/definitely-not-an-endpoint");
+ok("an unknown API path returns 404, not index.html", unknownApi.status === 404, String(unknownApi.status));
 
 /* --------------------------------- wallet -------------------------------- */
 const badNonce = await req("/api/wallets/nonce", { method: "POST", body: JSON.stringify({ address: "not-a-wallet" }) });

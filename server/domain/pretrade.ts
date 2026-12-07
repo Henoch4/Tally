@@ -46,6 +46,9 @@ export function buildPreTradeCard(
   const warnings: PreTradeWarning[] = [];
 
   const callerExited = call.exitedAt !== null;
+  const fullyReduced = !callerExited && call.reducedPct >= 100;
+  // A caller who reduced 100% holds nothing, even without a formal exit record.
+  const holdsNothing = callerExited || fullyReduced;
   const isLargeHolder = LARGE_HOLDER_BANDS.includes(call.sizeBand);
   const exitedAgoMin = callerExited ? minutesBetween(call.exitedAt!, now) : 0;
 
@@ -71,7 +74,9 @@ export function buildPreTradeCard(
     const sev: Severity = call.reducedPct >= 50 ? "warn" : "info";
     warnings.push({
       severity: sev,
-      text: `Caller reduced ${call.reducedPct}% of this position and has not re-entered.`,
+      text: fullyReduced
+        ? "Caller reduced 100% of this position — they hold nothing. You would be the only one with money at risk here."
+        : `Caller reduced ${call.reducedPct}% of this position and has not re-entered.`,
     });
   }
 
@@ -84,8 +89,9 @@ export function buildPreTradeCard(
 
   if (call.liquidityUsd < THIN_LIQUIDITY_USD) {
     buyEnabled = false;
-    blockedReason ??= `Liquidity is $${Math.round(call.liquidityUsd).toLocaleString()} — below the $${THIN_LIQUIDITY_USD.toLocaleString()} floor.`;
-    warnings.push({ severity: "block", text: blockedReason });
+    const thin = `Liquidity is $${Math.round(call.liquidityUsd).toLocaleString()} — below the $${THIN_LIQUIDITY_USD.toLocaleString()} floor. An order here moves the price more than the call is worth.`;
+    blockedReason ??= thin;
+    warnings.push({ severity: "block", text: thin });
   } else if (call.liquidityUsd < WARN_LIQUIDITY_USD) {
     warnings.push({
       severity: "warn",
@@ -103,7 +109,7 @@ export function buildPreTradeCard(
     });
   }
 
-  if (!callerExited && call.reducedPct === 0) {
+  if (!holdsNothing && call.reducedPct === 0) {
     warnings.push({
       severity: "info",
       text: `Caller still holds a ${call.sizeBand} position — disclosure is live, not self-reported after the fact.`,
@@ -114,7 +120,7 @@ export function buildPreTradeCard(
     buyEnabled,
     blockedReason,
     delayMinutesRemaining,
-    callerHolds: !callerExited,
+    callerHolds: !holdsNothing,
     callerSizeBand: call.sizeBand,
     callerExitedAt: call.exitedAt,
     callerReducedPct: call.reducedPct,
