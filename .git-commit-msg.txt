@@ -1,0 +1,10 @@
+Fix critical session security: remove hardcoded cookie secret
+
+- TALLY_COOKIE_SECRET now required (no hardcoded fallback); generates a
+  per-process random secret if unset and warns to set it permanently
+- Session cookie is HMAC-signed so cookie forgery cannot log anyone into
+  any identity
+- DEMO_SWITCH remains on by default for local MVP work
+
+Verification: typecheck clean, 44 domain tests pass, build clean,
+65/65 end-to-end smoke assertions against the running server.

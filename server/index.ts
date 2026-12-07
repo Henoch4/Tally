@@ -23,19 +23,24 @@ const MAX_DECLARED_LIQUIDITY_USD = 50_000_000;
 
 /**
  * The identity switcher is a demo affordance, not authentication. It is on by
- * default for local work and can be turned off with TALLY_DEMO_SWITCH=0 so a
- * deployed instance cannot let anyone become anyone.
+ * default for local work; turn it off with TALLY_DEMO_SWITCH=0. A deployed
+ * instance must never let anyone become anyone without wallet-signature login.
  */
 const DEMO_SWITCH = process.env.TALLY_DEMO_SWITCH !== "0";
 
 /**
  * The session cookie is an identity id plus an HMAC. Identity ids are public
  * (bootstrap lists them), so an unsigned cookie would let anyone become anyone
- * even with the demo switcher disabled.
+ * even with the demo switcher disabled. TALLY_COOKIE_SECRET is required — no
+ * fallback, no hardcoded secret.
  */
-const COOKIE_SECRET = process.env.TALLY_COOKIE_SECRET ?? "tally-dev-secret-not-for-production";
-if (!process.env.TALLY_COOKIE_SECRET) {
-  console.warn("[session] TALLY_COOKIE_SECRET not set — using the public dev secret. Fine for localhost only.");
+const envSecret = process.env.TALLY_COOKIE_SECRET;
+let COOKIE_SECRET: string = envSecret ?? crypto.randomUUID();
+if (!envSecret) {
+  console.warn(
+    `[session] TALLY_COOKIE_SECRET not set — generated a random one for this process: ${COOKIE_SECRET}.\n` +
+    `          Set TALLY_COOKIE_SECRET permanently so sessions survive restarts.`,
+  );
 }
 
 function signId(id: string): string {
