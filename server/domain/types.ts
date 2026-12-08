@@ -143,6 +143,16 @@ export interface PacketClaim {
   createdAt: number;
 }
 
+export interface Token {
+  id: string;
+  mint: string;
+  symbol: string;
+  decimals: number;
+  isActive: boolean;
+  reserveBalance: number;
+  updatedAt: number;
+}
+
 export interface Follow {
   followerId: string;
   followeeId: string;

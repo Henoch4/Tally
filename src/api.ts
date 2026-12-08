@@ -209,7 +209,10 @@ export const api = {
       "/api/wallets/link",
       { method: "POST", body: JSON.stringify({ address, signature }) },
     ),
-  feed: () => jsonFetch<{ items: CallView[]; alpha: Alpha[]; stats: any }>("/api/feed"),
+  feed: (cursor?: string, limit = 50) =>
+    jsonFetch<{ items: CallView[]; alpha: Alpha[]; stats: any; nextCursor: number | null }>(
+      `/api/feed?cursor=${cursor ?? ""}&limit=${limit}`,
+    ),
   call: (id: string) => jsonFetch<CallView & { updates: Update[] }>(`/api/calls/${id}`),
   circles: () => jsonFetch<{ items: Circle[] }>("/api/circles"),
   circle: (slug: string) =>
@@ -246,6 +249,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ answer, request_id: requestId }),
     }),
+  tokens: () => jsonFetch<{ items: { id: string; mint: string; symbol: string; decimals: number; isActive: boolean; reserveBalance: number }[] }>("/api/tokens"),
+  createToken: (mint: string, symbol: string, decimals?: number) =>
+    jsonFetch<{ id: string; mint: string; symbol: string; decimals: number; isActive: boolean; reserveBalance: number }>(
+      "/api/tokens",
+      { method: "POST", body: JSON.stringify({ mint, symbol, decimals }) },
+    ),
+  deleteToken: (mint: string) =>
+    jsonFetch<{ deleted: boolean; mint: string }>(`/api/tokens/${mint}`, { method: "DELETE" }),
   profile: (handle: string) =>
     jsonFetch<{ profile: Profile; record: Record; calls: CallView[]; isFollowing: boolean; isSelf: boolean }>(
       `/api/profiles/${handle}`,

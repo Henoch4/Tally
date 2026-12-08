@@ -11,6 +11,7 @@ import type {
   LinkedWallet,
   Packet,
   PacketClaim,
+  Token,
 } from "./domain/types.ts";
 
 const DB_PATH = process.env.TALLY_DB ?? join(import.meta.dir, "..", "data", "tally.db");
@@ -157,6 +158,17 @@ export function migrate(): void {
       created_at INTEGER NOT NULL,
       PRIMARY KEY (follower_id, followee_id)
     );
+
+    CREATE TABLE IF NOT EXISTS tokens (
+      id TEXT PRIMARY KEY,
+      mint TEXT NOT NULL UNIQUE,
+      symbol TEXT NOT NULL,
+      decimals INTEGER NOT NULL DEFAULT 9,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      reserve_balance REAL NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint);
   `);
 
   // `CREATE TABLE IF NOT EXISTS` is not a migration: an existing database keeps
@@ -175,6 +187,10 @@ export function migrate(): void {
   ensureColumn("packet_claims", "request_id", "request_id TEXT");
   // Idempotency index: only valid now that request_id column exists.
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS claims_request_id ON packet_claims(request_id) WHERE request_id IS NOT NULL");
+
+  // Token registry: tracks which SPL mints the reserve can pay out.
+  db.exec("CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, mint TEXT NOT NULL UNIQUE, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 9, is_active INTEGER NOT NULL DEFAULT 1, reserve_balance REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
+  db.exec("CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint)");
 }
 
 function ensureColumn(table: string, column: string, ddl: string): void {
@@ -316,6 +332,18 @@ function toClaim(r: any): PacketClaim {
   };
 }
 
+function toToken(r: any): Token {
+  return {
+    id: r.id,
+    mint: r.mint,
+    symbol: r.symbol,
+    decimals: r.decimals ?? 9,
+    isActive: bool(r.is_active),
+    reserveBalance: r.reserve_balance ?? 0,
+    updatedAt: r.updated_at,
+  };
+}
+
 /* ------------------------------ queries ------------------------------ */
 
 export const q = {
@@ -388,6 +416,16 @@ export const q = {
       })),
   followersCount: (identityId: string): number =>
     (db.query("SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?").get(identityId) as any).n,
+
+  tokens: (): Token[] => db.query("SELECT * FROM tokens WHERE is_active = 1 ORDER BY symbol").all().map(toToken),
+  token: (id: string): Token | null => {
+    const r = db.query("SELECT * FROM tokens WHERE id = ?").get(id);
+    return r ? toToken(r) : null;
+  },
+  tokenByMint: (mint: string): Token | null => {
+    const r = db.query("SELECT * FROM tokens WHERE mint = ? AND is_active = 1").get(mint);
+    return r ? toToken(r) : null;
+  },
 };
 
 export const cmd = {
@@ -424,6 +462,14 @@ export const cmd = {
   insertClaim: db.prepare(
     `INSERT INTO packet_claims (id, packet_id, identity_id, amount, status, settled_amount, tx_hash, settled_at, failure_reason, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
+  insertToken: db.prepare(
+    `INSERT INTO tokens (id, mint, symbol, decimals, is_active, reserve_balance, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ),
+  updateToken: db.prepare(
+    `UPDATE tokens SET symbol = ?, decimals = ?, is_active = ?, reserve_balance = ?, updated_at = ? WHERE id = ?`
+  ),
+  deleteToken: db.prepare(`DELETE FROM tokens WHERE id = ?`),
   insertFollow: db.prepare(
     `INSERT OR REPLACE INTO follows (follower_id, followee_id, mirror_alerts, created_at) VALUES (?, ?, ?, ?)`,
   ),
@@ -450,6 +496,7 @@ export function wipe(): void {
     DELETE FROM follows;
     DELETE FROM wallets;
     DELETE FROM identities;
+    DELETE FROM tokens;
   `);
 }
 

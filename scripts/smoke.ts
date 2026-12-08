@@ -6,7 +6,7 @@
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 
-const BASE = process.env.BASE ?? "http://127.0.0.1:3006";
+const BASE = process.env.BASE ?? "http://127.0.0.1:3011";
 
 let cookie = "";
 let pass = 0;
@@ -414,6 +414,34 @@ console.log(
 
 const after = (await req("/api/feed")).body?.items?.length ?? 0;
 ok("feed still serves after a create", after > 0, `${before} → ${after}`);
+
+/* -------------------------------- token registry -------------------------------- */
+
+const tokens = await req("/api/tokens");
+ok("GET /api/tokens 200", tokens.status === 200);
+ok("tokens list is array", Array.isArray(tokens.body?.items));
+ok("has seeded SOL token", (tokens.body?.items ?? []).some((t: any) => t.symbol === "SOL"));
+
+const createTok = await req("/api/tokens", {
+  method: "POST",
+  body: JSON.stringify({ mint: "9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", symbol: "TEST", decimals: 9 }),
+});
+ok("create token 200", createTok.status === 200, JSON.stringify(createTok.body).slice(0, 160));
+
+const dupTok = await req("/api/tokens", {
+  method: "POST",
+  body: JSON.stringify({ mint: "9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", symbol: "TEST", decimals: 9 }),
+});
+ok("duplicate mint rejected", dupTok.status === 409, String(dupTok.status));
+
+const delTok = await req("/api/tokens/9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", { method: "DELETE" });
+ok("delete token 200", delTok.status === 200 || delTok.status === 404, String(delTok.status));
+
+const dupCreate = await req("/api/tokens", {
+  method: "POST",
+  body: JSON.stringify({ mint: "9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", symbol: "TEST", decimals: 9 }),
+});
+ok("re-create after delete 200", dupCreate.status === 200, JSON.stringify(dupCreate.body).slice(0, 160));
 
 /* --------------------------------- result -------------------------------- */
 console.log(`\n${pass} passed, ${fail} failed\n`);

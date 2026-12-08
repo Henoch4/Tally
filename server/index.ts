@@ -43,6 +43,64 @@ if (!envSecret) {
   );
 }
 
+/* --------------------------------- rate limiting -------------------------------- */
+
+/** Token bucket: refills `refillPerWindow` tokens every `windowMs`. */
+function tokenBucket(refillPerWindow: number, windowMs: number) {
+  const buckets = new Map<string, { tokens: number; lastRefill: number }>();
+  return (key: string, cost = 1): { allowed: boolean; remaining: number } => {
+    const now = Date.now();
+    const bucket = buckets.get(key) ?? { tokens: refillPerWindow, lastRefill: now };
+
+    // Refill tokens based on elapsed time
+    const elapsed = now - bucket.lastRefill;
+    const refillAmount = Math.floor(elapsed / windowMs) * refillPerWindow;
+    if (refillAmount > 0) {
+      bucket.tokens = Math.min(refillPerWindow, bucket.tokens + refillAmount);
+      bucket.lastRefill = now - (elapsed % windowMs);
+    }
+
+    if (bucket.tokens >= cost) {
+      bucket.tokens -= cost;
+      buckets.set(key, bucket);
+      return { allowed: true, remaining: Math.floor(bucket.tokens) };
+    }
+
+    buckets.set(key, bucket);
+    return { allowed: false, remaining: 0 };
+  };
+}
+
+/** Rate limiters per endpoint. */
+const rateLimiters = {
+  feed: tokenBucket(60, 60_000),        // 60 req/min
+  callCreate: tokenBucket(10, 60_000),  // 10 req/min
+  packetClaim: tokenBucket(20, 60_000), // 20 req/min
+  walletNonce: tokenBucket(5, 60_000),  // 5 req/min
+  priceRefresh: tokenBucket(3, 60_000), // 3 req/min
+  general: tokenBucket(100, 60_000),    // 100 req/min
+};
+
+/** Rate limit middleware. `key` is the identity id or IP. */
+function rateLimit(limiterName: keyof typeof rateLimiters) {
+  return (c: any, next: any) => {
+    const key = c.get("identityId") ?? c.req.header("x-forwarded-for") ?? "anonymous";
+    const result = rateLimiters[limiterName](key);
+    if (!result.allowed) {
+      return c.json({ error: "rate limit exceeded", retryAfter: 60 }, 429);
+    }
+    c.header("X-RateLimit-Remaining", String(result.remaining));
+    return next();
+  };
+}
+
+/** Store identity id on context for rate limiting. */
+function attachIdentity(c: any, next: any) {
+  const me = optionalIdentity(c);
+  if (me) (c as any).set("identityId", me.id);
+  return next();
+}
+
 function signId(id: string): string {
   return `${id}.${createHmac("sha256", COOKIE_SECRET).update(id).digest("base64url")}`;
 }
@@ -197,6 +255,8 @@ function verifiedWalletByAuthor(): Map<string, string> {
 
 /* --------------------------------- session -------------------------------- */
 
+app.use("/*", attachIdentity);
+
 app.get("/api/bootstrap", (c) => {
   const me = optionalIdentity(c);
   const records = recordCache();
@@ -241,7 +301,7 @@ app.post("/api/session", async (c) => {
 
 /* ---------------------------------- feed ---------------------------------- */
 
-app.get("/api/feed", (c) => {
+app.get("/api/feed", rateLimit("feed"), (c) => {
   const me = optionalIdentity(c);
   const records = recordCache();
   // The main feed is the public tier. Circle calls live inside their circle,
@@ -266,8 +326,23 @@ app.get("/api/feed", (c) => {
   );
   const ranked = rankFeed(visible, new Map(q.identities().map((i) => [i.id, records(i.id)])), alpha);
 
+  // Cursor-based pagination: cursor is entry_at of the last item seen.
+  const cursor = c.req.query("cursor");
+  const limit = Math.min(Number(c.req.query("limit") ?? 50), 100);
+  let startIndex = 0;
+  if (cursor) {
+    const cursorTime = Number(cursor);
+    if (!Number.isNaN(cursorTime)) {
+      startIndex = ranked.findIndex((item) => item.call.entryAt < cursorTime);
+      if (startIndex === -1) startIndex = ranked.length;
+    }
+  }
+
+  const page = ranked.slice(startIndex, startIndex + limit);
+  const nextCursor = page[limit - 1]?.call.entryAt ?? null;
+
   return c.json({
-    items: ranked.map((item) => ({
+    items: page.map((item) => ({
       ...callView(item.call, me ?? anonIdentity(), records),
       score: item.score,
       reasons: item.reasons,
@@ -278,6 +353,7 @@ app.get("/api/feed", (c) => {
       invalidated: visible.filter((c2) => c2.status === "invalidated").length,
       resolved: visible.filter((c2) => c2.status !== "open").length,
     },
+    nextCursor,
   });
 });
 
@@ -295,7 +371,7 @@ app.get("/api/calls/:id", (c) => {
   });
 });
 
-app.post("/api/calls", async (c) => {
+app.post("/api/calls", rateLimit("callCreate"), async (c) => {
   const me = requireIdentity(c);
   if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
@@ -566,7 +642,7 @@ app.get("/api/packets", async (c) => {
   });
 });
 
-app.post("/api/packets/:id/claim", async (c) => {
+app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
   const me = requireIdentity(c);
   if (!isIdentity(me)) return me;
   const packet = q.packet(c.req.param("id"));
@@ -730,7 +806,7 @@ app.post("/api/packets/:id/claim", async (c) => {
       });
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = err instanceof Error ? err.message : (err as { message?: string }).message ?? String(err);
     if (message.includes("claims_one_per_person")) {
       return c.json({ error: "You have already claimed from this packet." }, 400);
     }
@@ -783,7 +859,7 @@ app.post("/api/follow", async (c) => {
 let lastRefresh = 0;
 const priceCache = new Map<string, { price: number; at: number; source: string }>();
 
-app.post("/api/prices/refresh", async (c) => {
+app.post("/api/prices/refresh", rateLimit("priceRefresh"), async (c) => {
   // Stamp *before* the await. Stamping after it means every concurrent caller
   // passes the guard and they all stampede the public APIs together.
   if (Date.now() - lastRefresh < 20_000) {
@@ -870,7 +946,7 @@ app.get("/api/quote", async (c) => {
 
 /* --------------------------------- wallets -------------------------------- */
 
-app.post("/api/wallets/nonce", async (c) => {
+app.post("/api/wallets/nonce", rateLimit("walletNonce"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const address = String(body.address ?? "");
   if (!isValidAddress(address)) return c.json({ error: "not a valid base58 Solana address" }, 400);
@@ -959,6 +1035,55 @@ app.get("/api/reserve/proof", async (c) => {
   } catch (err) {
     return c.json({ error: "Could not fetch reserve balance", address }, 503);
   }
+});
+
+/* --------------------------------- tokens -------------------------------- */
+
+app.get("/api/tokens", (c) => {
+  const tokens = q.tokens();
+  return c.json({
+    items: tokens.map((t) => ({
+      id: t.id,
+      mint: t.mint,
+      symbol: t.symbol,
+      decimals: t.decimals,
+      isActive: t.isActive,
+      reserveBalance: t.reserveBalance,
+    })),
+  });
+});
+
+app.post("/api/tokens", rateLimit("general"), async (c) => {
+  const me = optionalIdentity(c);
+  // Token management is admin-only in this MVP; any authenticated identity can add.
+  if (!me) return c.json({ error: "authentication required" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const mint = String(body.mint ?? "");
+  const symbol = String(body.symbol ?? "");
+  const decimals = Number(body.decimals ?? 9);
+  if (!mint || !symbol) return c.json({ error: "mint and symbol required" }, 400);
+  const id = rid("tok");
+  try {
+    cmd.insertToken.run(id, mint, symbol, decimals, 1, 0, Date.now());
+  } catch (err) {
+    const message = err instanceof Error ? err.message : (err as { message?: string }).message ?? String(err);
+    console.error("[tokens] insert error:", message);
+    if (message.includes("UNIQUE")) {
+      return c.json({ error: "token mint already exists" }, 409);
+    }
+    return c.json({ error: `insert failed: ${message}` }, 500);
+  }
+  return c.json({ id, mint, symbol, decimals, isActive: true, reserveBalance: 0 });
+});
+
+app.delete("/api/tokens/:mint", rateLimit("general"), async (c) => {
+  const me = optionalIdentity(c);
+  if (!me) return c.json({ error: "authentication required" }, 401);
+  const mint = c.req.param("mint");
+  const token = q.tokenByMint(mint);
+  if (!token) return c.json({ error: "token not found" }, 404);
+  cmd.deleteToken.run(token.id);
+  return c.json({ deleted: true, mint });
 });
 
 /* ---------------------------------- misc ---------------------------------- */

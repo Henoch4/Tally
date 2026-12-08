@@ -618,6 +618,17 @@ for (const p of PACKETS) {
   );
 }
 
+/* ------------------------------- tokens ------------------------------ */
+
+const TOKENS_SEED = [
+  { mint: "So11111111111111111111111111111111111111112", symbol: "SOL", decimals: 9 },
+  { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP", decimals: 9 },
+];
+
+for (const t of TOKENS_SEED) {
+  cmd.insertToken.run(id("tok"), t.mint, t.symbol, t.decimals, 1, 0, Date.now());
+}
+
 /* ------------------------------- follows ------------------------------ */
 
 for (const [follower, followee] of [

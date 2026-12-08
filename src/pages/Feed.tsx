@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, useAsync, type Alpha, type CallView } from "../api.ts";
 import { useApp } from "../App.tsx";
@@ -8,10 +8,17 @@ import { Card, Empty, Pill, SectionTitle, Spinner } from "../components/ui.tsx";
 type Filter = "all" | "open" | "wrong";
 
 export default function Feed() {
-  const { data, loading, error, reload } = useAsync(() => api.feed(), []);
+  const { me } = useApp();
   const [filter, setFilter] = useState<Filter>("all");
   const [priceNote, setPriceNote] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Pagination state
+  const [items, setItems] = useState<CallView[]>([]);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -23,7 +30,6 @@ export default function Feed() {
         if (res.degraded) setPriceNote("price feed unavailable — showing seeded prices");
         else if (res.resolved > 0) {
           setPriceNote(`${res.updated} prices live · ${res.resolved} call${res.resolved === 1 ? "" : "s"} auto-resolved`);
-          reload();
         } else setPriceNote(`${res.updated} of ${res.requested} prices live`);
       })
       .catch(() => {
@@ -36,7 +42,39 @@ export default function Feed() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const items = data?.items ?? [];
+  const fetchFeed = async (cursorParam: number | null, append: boolean) => {
+    try {
+      setError(null);
+      const res = await api.feed(cursorParam != null ? String(cursorParam) : undefined, 50);
+      if (cancelledRef.current) return;
+      const newItems = res.items;
+      setItems((prev) => (append ? [...prev, ...newItems] : newItems));
+      setAlpha(res.alpha);
+      setCursor(res.nextCursor);
+      setHasMore(res.nextCursor !== null);
+    } catch (err) {
+      if (cancelledRef.current) return;
+      setError(err instanceof Error ? err.message : "feed load failed");
+    }
+  };
+
+  const cancelledRef = useRef(false);
+  const [alpha, setAlpha] = useState<Alpha[]>([]);
+  useEffect(() => {
+    cancelledRef.current = false;
+    fetchFeed(cursor, false);
+    return () => {
+      cancelledRef.current = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter, cursor]);
+
+  const loadMore = () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    fetchFeed(cursor, true).finally(() => setLoadingMore(false));
+  };
+
   const shown = useMemo(() => {
     if (filter === "open") return items.filter((i) => i.call.status === "open");
     if (filter === "wrong") return items.filter((i) => i.call.status === "invalidated");
@@ -111,11 +149,11 @@ export default function Feed() {
 
       <div className="mt-4 grid gap-6 lg:grid-cols-[minmax(0,1fr)_268px]">
         <div className="min-w-0 space-y-3">
-          {loading && <Spinner label="Loading calls" />}
+          {loadingMore && <Spinner label="Loading more calls" />}
           {error && (
             <div className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-[12.5px] text-danger">{error}</div>
           )}
-          {!loading && shown.length === 0 && (
+          {!loadingMore && shown.length === 0 && items.length === 0 && (
             <Empty
               title={
                 filter === "wrong"
@@ -136,10 +174,19 @@ export default function Feed() {
           {shown.map((item) => (
             <CallCard key={item.call.id} item={item} showReasons />
           ))}
+          {hasMore && (
+            <button
+              onClick={loadMore}
+              disabled={loadingMore}
+              className="w-full py-3 px-4 rounded-lg border border-line bg-surface text-[12.5px] text-muted hover:bg-white/[0.025] hover:text-ink transition-colors disabled:opacity-50"
+            >
+              {loadingMore ? "Loading more…" : "Load more calls →"}
+            </button>
+          )}
         </div>
 
         <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
-          <AlphaPanel alpha={data?.alpha ?? []} />
+          <AlphaPanel alpha={alpha} />
           <Card className="p-3.5">
             <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Ranking</div>
             <ul className="mt-2 space-y-1.5 text-[11.5px] leading-relaxed text-muted">
