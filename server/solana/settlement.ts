@@ -15,8 +15,9 @@ import { createTransferInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM
 import bs58 from "bs58";
 import { db } from "../db.ts";
 
-/** Environment configuration. */
-const RPC_URL = process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
+/** Environment configuration. Defaults to Devnet for safe testing. */
+const RPC_URL = process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+const NETWORK = process.env.SOLANA_NETWORK ?? "devnet";
 const RESERVE_SECRET = process.env.TALLY_RESERVE_PRIVATE_KEY;
 
 /**

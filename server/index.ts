@@ -928,7 +928,7 @@ app.get("/api/reserve/proof", async (c) => {
   // Return the signed reserve address and its SOL balance. Token balances
   // require knowing which mints to check — clients should query per-packet.
   const connection = new Connection(
-    process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com",
+    process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com",
     "confirmed"
   );
   try {
