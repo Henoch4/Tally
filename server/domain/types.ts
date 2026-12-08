@@ -110,7 +110,11 @@ export interface Packet {
   kind: PacketKind;
   title: string;
   tokenSymbol: string;
+  tokenMint: string | null;
+  decimals: number;
   totalAmount: number;
+  depositedAmount: number;
+  totalSent: number;
   slots: number;
   claimedCount: number;
   /** Quiz answer, call reference, streak rule, etc. */
@@ -130,8 +134,12 @@ export interface PacketClaim {
   packetId: string;
   identityId: string;
   amount: number;
-  /** MVP: claims are ledgered, not settled on-chain. Surfaced in the UI. */
-  simulated: boolean;
+  status: "pending" | "settled" | "failed";
+  settledAmount: number | null;
+  txHash: string | null;
+  settledAt: number | null;
+  failureReason: string | null;
+  requestId: string | null;
   createdAt: number;
 }
 

@@ -525,6 +525,7 @@ const PACKETS = [
     kind: "quiz",
     title: "Read the JUP thesis, then claim",
     token: "JUP",
+    mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
     total: 250,
     slots: 10,
     rules: {
@@ -540,6 +541,7 @@ const PACKETS = [
     kind: "random",
     title: "Cartel lottery — random split",
     token: "BONK",
+    mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
     total: 900,
     slots: 25,
     rules: { minAccountAgeHours: 24 },
@@ -551,6 +553,7 @@ const PACKETS = [
     kind: "call",
     title: "Call packet — pays out if WIF holds the range",
     token: "WIF",
+    mint: null,
     total: 400,
     slots: 8,
     rules: { minAccountAgeHours: 72 },
@@ -562,6 +565,7 @@ const PACKETS = [
     kind: "equal",
     title: "Macro desk drop",
     token: "SOL",
+    mint: "So11111111111111111111111111111111111111112",
     total: 60,
     slots: 12,
     rules: { minAccountAgeHours: 168, maxClaimsPerUser: 1 },
@@ -573,6 +577,7 @@ const PACKETS = [
     kind: "first-n",
     title: "First 15 to open the app",
     token: "JTO",
+    mint: null,
     total: 150,
     slots: 15,
     rules: { minAccountAgeHours: 24 },
@@ -584,6 +589,7 @@ const PACKETS = [
     kind: "equal",
     title: "Welcome packet (new accounts welcome)",
     token: "MEW",
+    mint: null,
     total: 80,
     slots: 20,
     rules: { minAccountAgeHours: 1 },
@@ -599,7 +605,11 @@ for (const p of PACKETS) {
     p.kind,
     p.title,
     p.token,
+    p.mint, // token_mint — real mints for SOL/JUP packets; others null (settlement disabled)
+    9, // decimals
     p.total,
+    p.total, // deposited_amount — seed pre-funds the reserve for each packet
+    0, // total_sent
     p.slots,
     0,
     JSON.stringify(p.rules),

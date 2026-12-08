@@ -12,6 +12,8 @@ import { canClaimPacket, clampToPool, remainingPacketAmount } from "./domain/pac
 import type { Call, Identity } from "./domain/types.ts";
 import { fetchPrices, fetchQuote } from "./solana/prices.ts";
 import { consumeNonce, isValidAddress, issueNonce, verifySignature } from "./solana/wallets.ts";
+import { settleClaim, getReserveAddress, getReserveBalance } from "./solana/settlement.ts";
+import { Connection, PublicKey } from "@solana/web3.js";
 
 const app = new Hono();
 
@@ -502,36 +504,64 @@ app.get("/api/circles/:slug", (c) => {
 
 /* --------------------------------- packets -------------------------------- */
 
-app.get("/api/packets", (c) => {
+app.get("/api/packets", async (c) => {
   const me = optionalIdentity(c);
   const records = recordCache();
   const myClaims = me ? q.claimsBy(me.id) : [];
   const myCircleIds = me ? new Set(q.circlesFor(me.id).map((m) => m.circleId)) : new Set();
 
+  // Reserve balance check: if the reserve is not configured or has no balance
+  // for a packet's mint, packets are not claimable.
+  const reserveAddress = getReserveAddress();
+  const reserveConfigured = Boolean(reserveAddress);
+  const reserveBalances = new Map<string, number | null>();
+  if (reserveConfigured) {
+    for (const packet of q.packets()) {
+      if (packet.tokenMint && !reserveBalances.has(packet.tokenMint)) {
+        reserveBalances.set(packet.tokenMint, await getReserveBalance(packet.tokenMint));
+      }
+    }
+  }
+
   return c.json({
-    items: q.packets().map((packet) => {
-      const circle = packet.circleId ? q.circle(packet.circleId) : null;
-      const creator = q.identity(packet.creatorId);
-      // The claimer's answer is not known yet, so the server cannot honestly
-      // report a quiz packet as claimable. It never sends the answer either.
-      const check = me ? canClaimPacket(packet, me, myClaims, null) : { ok: false, reason: null, amount: 0 };
-      const { answer: _answer, ...publicRules } = packet.rules as Record<string, unknown>;
-      const membershipBlock =
-        packet.circleId && !myCircleIds.has(packet.circleId)
-          ? `This packet is for members of ${circle?.name ?? "a circle"} only.`
-          : null;
-      return {
-        ...packet,
-        rules: publicRules,
-        circle: circle ? { slug: circle.slug, name: circle.name } : null,
-        creatorHandle: creator?.handle ?? "unknown",
-        creatorRecord: creator ? records(creator.id) : null,
-        slotsLeft: Math.max(0, packet.slots - packet.claimedCount),
-        claimable: check.ok && !membershipBlock,
-        claimReason: membershipBlock ?? (me ? check.reason : "connect a wallet to claim"),
-        perSlot: packet.slots > 0 ? packet.totalAmount / packet.slots : 0,
-      };
-    }),
+    items: await Promise.all(
+      q.packets().map(async (packet) => {
+        const circle = packet.circleId ? q.circle(packet.circleId) : null;
+        const creator = q.identity(packet.creatorId);
+        // The claimer's answer is not known yet, so the server cannot honestly
+        // report a quiz packet as claimable. It never sends the answer either.
+        const check = me ? canClaimPacket(packet, me, myClaims, null) : { ok: false, reason: null, amount: 0 };
+        const { answer: _answer, ...publicRules } = packet.rules as Record<string, unknown>;
+        const membershipBlock =
+          packet.circleId && !myCircleIds.has(packet.circleId)
+            ? `This packet is for members of ${circle?.name ?? "a circle"} only.`
+            : null;
+
+        // Reserve check: a packet is only claimable if the reserve is configured
+        // and has sufficient balance for this mint.
+        let reserveBlock: string | null = null;
+        if (!reserveConfigured) {
+          reserveBlock = "Reserve wallet not configured — operator must set TALLY_RESERVE_PRIVATE_KEY.";
+        } else if (packet.tokenMint) {
+          const bal = reserveBalances.get(packet.tokenMint) ?? null;
+          if (bal == null || bal < packet.totalAmount - packet.totalSent) {
+            reserveBlock = `Reserve balance insufficient for ${packet.tokenSymbol}.`;
+          }
+        }
+
+        return {
+          ...packet,
+          rules: publicRules,
+          circle: circle ? { slug: circle.slug, name: circle.name } : null,
+          creatorHandle: creator?.handle ?? "unknown",
+          creatorRecord: creator ? records(creator.id) : null,
+          slotsLeft: Math.max(0, packet.slots - packet.claimedCount),
+          claimable: check.ok && !membershipBlock && !reserveBlock,
+          claimReason: reserveBlock ?? membershipBlock ?? (me ? check.reason : "connect a wallet to claim"),
+          perSlot: packet.slots > 0 ? packet.totalAmount / packet.slots : 0,
+        };
+      })
+    ),
     myClaims: me ? q.claimsBy(me.id) : [],
   });
 });
@@ -548,11 +578,28 @@ app.post("/api/packets/:id/claim", async (c) => {
 
   const body = await c.req.json().catch(() => ({}));
   const answer = body.answer == null ? null : String(body.answer);
+  const requestId = body.request_id == null ? null : String(body.request_id);
 
   // Re-read and write inside one transaction: two requests arriving together
   // must not both see the last free slot. The unique index is the backstop.
   try {
     const result = db.transaction(() => {
+      // Idempotency: if this request_id was already processed, return the cached result.
+      if (requestId) {
+        const existing = db
+          .query("SELECT id, status, amount, tx_hash FROM packet_claims WHERE request_id = ?")
+          .get(requestId) as { id: string; status: string; amount: number; tx_hash: string | null } | undefined;
+        if (existing) {
+          return {
+            ok: true as const,
+            amount: existing.amount,
+            status: existing.status as "pending" | "settled" | "failed",
+            txHash: existing.tx_hash,
+            idempotent: true,
+          };
+        }
+      }
+
       const fresh = q.packet(packet.id);
       if (!fresh) return { ok: false as const, reason: "not found", status: 404 as const };
       const check = canClaimPacket(fresh, me, q.claimsBy(me.id), answer);
@@ -572,17 +619,101 @@ app.post("/api/packets/:id/claim", async (c) => {
         return { ok: false as const, reason: "Nothing left to claim in this packet.", status: 400 as const };
       }
 
-      cmd.insertClaim.run(rid("clm"), fresh.id, me.id, amount, 1, Date.now());
+      const claimId = rid("clm");
+      cmd.insertClaim.run(
+        claimId,
+        fresh.id,
+        me.id,
+        amount,
+        "pending",
+        null,
+        null,
+        null,
+        null,
+        requestId,
+        Date.now()
+      );
       cmd.claimSlot.run(fresh.id);
-      return { ok: true as const, amount };
+      return { ok: true as const, amount, claimId };
     })();
 
     if (!result.ok) return c.json({ error: result.reason }, result.status);
 
+    // Idempotent replay: return the cached result without re-settling.
+    if (result.idempotent) {
+      return c.json({
+        claimed: result.amount,
+        simulated: false,
+        status: result.status,
+        txSignature: result.txHash,
+        note: result.status === "settled" ? "Claim settled on-chain." : "Claim settlement pending or failed.",
+      });
+    }
+
+    // Settle: transfer tokens from the reserve wallet to the claimer's linked wallet.
+    const claimerWallet = q.wallets(me.id).find((w) => w.verifiedAt !== null);
+    let settlement: { ok: boolean; txSignature: string | null; error: string | null };
+
+    if (!claimerWallet) {
+      settlement = { ok: false, txSignature: null, error: "No verified wallet linked to this identity." };
+    } else if (!packet.tokenMint) {
+      settlement = { ok: false, txSignature: null, error: "Packet has no token mint configured." };
+    } else {
+      settlement = await settleClaim({
+        toAddress: claimerWallet.address,
+        tokenMint: packet.tokenMint,
+        amount: result.amount,
+        decimals: packet.decimals,
+      });
+    }
+
+    // Update the claim record with the settlement outcome.
+    const claimId = result.claimId;
+    if (!claimId) {
+      return c.json({ error: "Internal error: claim ID missing" }, 500);
+    }
+    if (settlement.ok) {
+      const txSig = settlement.txSignature;
+      if (!txSig) {
+        cmd.settleClaim.run(
+          "failed",
+          result.amount,
+          null,
+          null,
+          "Settlement succeeded but no tx signature returned",
+          claimId
+        );
+      } else {
+        cmd.settleClaim.run(
+          "settled",
+          result.amount,
+          txSig,
+          Date.now(),
+          null,
+          claimId
+        );
+        cmd.updatePacketSent.run(result.amount, packet.id);
+      }
+    } else {
+      cmd.settleClaim.run(
+        "failed",
+        result.amount,
+        null,
+        null,
+        settlement.error ?? "Unknown settlement error",
+        claimId
+      );
+    }
+
     return c.json({
       claimed: result.amount,
-      simulated: true,
-      note: "Claims are ledgered in this MVP; no token transfer is signed or broadcast.",
+      simulated: false,
+      status: settlement.ok ? "settled" : "failed",
+      txSignature: settlement.txSignature,
+      error: settlement.error,
+      note: settlement.ok
+        ? "Tokens transferred from the reserve wallet."
+        : "Claim recorded but settlement failed — an operator will reconcile.",
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -783,6 +914,34 @@ app.post("/api/wallets/link", async (c) => {
     maxAge: 60 * 60 * 24 * 365,
   });
   return c.json({ linked: true, address, identity: { id: identity.id, handle: identity.handle } });
+});
+
+app.get("/api/reserve/proof", async (c) => {
+  const address = getReserveAddress();
+  if (!address) {
+    return c.json(
+      { error: "Reserve wallet not configured — set TALLY_RESERVE_PRIVATE_KEY" },
+      503
+    );
+  }
+
+  // Return the signed reserve address and its SOL balance. Token balances
+  // require knowing which mints to check — clients should query per-packet.
+  const connection = new Connection(
+    process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com",
+    "confirmed"
+  );
+  try {
+    const balance = await connection.getBalance(new PublicKey(address));
+    return c.json({
+      address,
+      solBalanceLamports: Number(balance),
+      solBalance: Number(balance) / 1_000_000_000,
+      note: "Reserve wallet public address and SOL balance. Token balances vary per mint.",
+    });
+  } catch (err) {
+    return c.json({ error: "Could not fetch reserve balance", address }, 503);
+  }
 });
 
 /* ---------------------------------- misc ---------------------------------- */

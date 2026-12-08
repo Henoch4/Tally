@@ -113,7 +113,11 @@ export function migrate(): void {
       kind TEXT NOT NULL,
       title TEXT NOT NULL,
       token_symbol TEXT NOT NULL,
+      token_mint TEXT,
+      decimals INTEGER DEFAULT 9,
       total_amount REAL NOT NULL,
+      deposited_amount REAL NOT NULL DEFAULT 0,
+      total_sent REAL NOT NULL DEFAULT 0,
       slots INTEGER NOT NULL,
       claimed_count INTEGER NOT NULL DEFAULT 0,
       rules TEXT NOT NULL DEFAULT '{}',
@@ -126,7 +130,12 @@ export function migrate(): void {
       packet_id TEXT NOT NULL REFERENCES packets(id) ON DELETE CASCADE,
       identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
       amount REAL NOT NULL,
-      simulated INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'pending',
+      settled_amount REAL,
+      tx_hash TEXT,
+      settled_at INTEGER,
+      failure_reason TEXT,
+      request_id TEXT,
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS claims_packet ON packet_claims(packet_id);
@@ -154,6 +163,18 @@ export function migrate(): void {
   // its old columns forever. Add columns explicitly so a stale tally.db still
   // works after a schema change.
   ensureColumn("wallet_nonces", "identity_id", "identity_id TEXT");
+  ensureColumn("packets", "token_mint", "token_mint TEXT");
+  ensureColumn("packets", "decimals", "decimals INTEGER DEFAULT 9");
+  ensureColumn("packets", "deposited_amount", "deposited_amount REAL NOT NULL DEFAULT 0");
+  ensureColumn("packets", "total_sent", "total_sent REAL NOT NULL DEFAULT 0");
+  ensureColumn("packet_claims", "status", "status TEXT NOT NULL DEFAULT 'pending'");
+  ensureColumn("packet_claims", "settled_amount", "settled_amount REAL");
+  ensureColumn("packet_claims", "tx_hash", "tx_hash TEXT");
+  ensureColumn("packet_claims", "settled_at", "settled_at INTEGER");
+  ensureColumn("packet_claims", "failure_reason", "failure_reason TEXT");
+  ensureColumn("packet_claims", "request_id", "request_id TEXT");
+  // Idempotency index: only valid now that request_id column exists.
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS claims_request_id ON packet_claims(request_id) WHERE request_id IS NOT NULL");
 }
 
 function ensureColumn(table: string, column: string, ddl: string): void {
@@ -266,7 +287,11 @@ function toPacket(r: any): Packet {
     kind: r.kind,
     title: r.title,
     tokenSymbol: r.token_symbol,
+    tokenMint: r.token_mint ?? null,
+    decimals: r.decimals ?? 9,
     totalAmount: r.total_amount,
+    depositedAmount: r.deposited_amount ?? 0,
+    totalSent: r.total_sent ?? 0,
     slots: r.slots,
     claimedCount: r.claimed_count,
     rules: JSON.parse(r.rules || "{}"),
@@ -281,7 +306,12 @@ function toClaim(r: any): PacketClaim {
     packetId: r.packet_id,
     identityId: r.identity_id,
     amount: r.amount,
-    simulated: bool(r.simulated),
+    status: r.status ?? "pending",
+    settledAmount: r.settled_amount ?? null,
+    txHash: r.tx_hash ?? null,
+    settledAt: r.settled_at ?? null,
+    failureReason: r.failure_reason ?? null,
+    requestId: r.request_id ?? null,
     createdAt: r.created_at,
   };
 }
@@ -387,18 +417,22 @@ export const cmd = {
     `INSERT INTO call_updates (id, call_id, kind, message, price_at, auto, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertPacket: db.prepare(
-    `INSERT INTO packets (id, creator_id, circle_id, kind, title, token_symbol, total_amount, slots,
-       claimed_count, rules, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO packets (id, creator_id, circle_id, kind, title, token_symbol, token_mint, decimals,
+       total_amount, deposited_amount, total_sent, slots, claimed_count, rules, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertClaim: db.prepare(
-    `INSERT INTO packet_claims (id, packet_id, identity_id, amount, simulated, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO packet_claims (id, packet_id, identity_id, amount, status, settled_amount, tx_hash, settled_at, failure_reason, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertFollow: db.prepare(
     `INSERT OR REPLACE INTO follows (follower_id, followee_id, mirror_alerts, created_at) VALUES (?, ?, ?, ?)`,
   ),
   deleteFollow: db.prepare(`DELETE FROM follows WHERE follower_id = ? AND followee_id = ?`),
-  claimSlot: db.prepare(`UPDATE packets SET claimed_count = claimed_count + 1 WHERE id = ?`),
+  claimSlot: db.prepare(`UPDATE packets SET claimed_count = claimed_count + 1 WHERE id = ? AND claimed_count < slots`),
+  settleClaim: db.prepare(
+    `UPDATE packet_claims SET status = ?, settled_amount = ?, tx_hash = ?, settled_at = ?, failure_reason = ? WHERE id = ?`
+  ),
+  updatePacketSent: db.prepare(`UPDATE packets SET total_sent = total_sent + ? WHERE id = ?`),
   setCallPrice: db.prepare(`UPDATE calls SET current_price_usd = ? WHERE id = ?`),
   resolveCall: db.prepare(
     `UPDATE calls SET status = ?, exit_price_usd = ?, closed_at = ?, current_price_usd = ? WHERE id = ?`,
