@@ -11,8 +11,12 @@ import ProfilePage from "./pages/Profile.tsx";
 import { Spinner } from "./components/ui.tsx";
 
 interface AppCtx {
-  me: Profile;
-  boot: Bootstrap;
+  me: Profile | null;
+  boot: Bootstrap | null;
+  authenticated: boolean;
+  connecting: boolean;
+  connectWallet: (address: string, signature: string) => Promise<void>;
+  logout: () => Promise<void>;
   reloadBoot: () => void;
 }
 
@@ -59,8 +63,8 @@ function Wordmark() {
 
 export default function App() {
   const { data: boot, loading, error, reload } = useAsync<Bootstrap>(() => api.bootstrap(), []);
-  const [switching, setSwitching] = useState(false);
-  const [switchError, setSwitchError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
   const location = useLocation();
 
   // Route changes start at the top; carrying scroll position across pages makes
@@ -68,6 +72,32 @@ export default function App() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
+
+  const connectWallet = async (address: string, signature: string) => {
+    setConnecting(true);
+    setConnectError(null);
+    try {
+      const res = await api.walletLink(address, signature);
+      if (res.linked) {
+        reload();
+      } else {
+        setConnectError("wallet link was not accepted by the server");
+      }
+    } catch (err) {
+      setConnectError(err instanceof Error ? err.message : "wallet connect failed");
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await api.authLogout();
+    } catch {
+      /* ignore logout errors */
+    }
+    reload();
+  };
 
   if (loading) {
     return (
@@ -91,24 +121,163 @@ export default function App() {
     );
   }
 
+  const me = boot.me;
+  const authenticated = !!me;
   const myCircles = boot.circles.filter((circle) => boot.myCircleIds?.includes(circle.id));
 
-  const switchTo = async (handle: string) => {
-    if (handle === boot.me.handle) return;
-    setSwitching(true);
-    setSwitchError(null);
-    try {
-      await api.switchUser(handle);
-      reload();
-    } catch (err) {
-      setSwitchError(err instanceof Error ? err.message : "could not switch identity");
-    } finally {
-      setSwitching(false);
-    }
+  const ctxValue: AppCtx = {
+    me: me ?? null,
+    boot,
+    authenticated,
+    connecting,
+    connectWallet,
+    logout,
+    reloadBoot: reload,
   };
 
+  function handleConnect(): void {
+    // Try Phantom/Solflare injection first.
+    const solana = (window as any).solana;
+    if (solana?.isPhantom || solana?.isSolflare) {
+      setConnecting(true);
+      solana
+        .connect()
+        .then(async () => {
+          const address = solana.publicKey.toString();
+          // Request nonce from server
+          const nonceRes = await api.walletNonce(address);
+          // Sign the nonce message
+          const signed = await solana.signMessage(
+            new TextEncoder().encode(nonceRes.message),
+            "utf8",
+          );
+          const signature = Array.from(new Uint8Array(signed.signature))
+            .map((b: number) => String.fromCharCode(b))
+            .join("");
+          const b64 = btoa(signature);
+          await api.walletLink(address, b64);
+          window.location.reload();
+        })
+        .catch((err: Error) => {
+          setConnectError(err.message);
+          setConnecting(false);
+        });
+    } else {
+      setConnectError(
+        "No Solana wallet found. Install Phantom or Solflare, or use the dev-mode input below.",
+      );
+    }
+  }
+
+  function handleDevConnect(): void {
+    const addressInput = document.getElementById("dev-address") as HTMLInputElement | null;
+    const sigInput = document.getElementById("dev-signature") as HTMLInputElement | null;
+    if (!addressInput || !sigInput) return;
+    const address = addressInput.value.trim();
+    const signature = sigInput.value.trim();
+    if (!address || !signature) {
+      setConnectError("Address and signature are required.");
+      return;
+    }
+    setConnecting(true);
+    setConnectError(null);
+    api.walletLink(address, signature)
+      .then(() => {
+        window.location.reload();
+      })
+      .catch((err: Error) => {
+        setConnectError(err.message);
+        setConnecting(false);
+      });
+  }
+
+  // When not authenticated, show only the connect screen.
+  if (!authenticated) {
+    return (
+      <Ctx.Provider value={ctxValue}>
+        <div className="grain min-h-screen bg-bg">
+          <div className="mx-auto max-w-[1220px] px-4">
+            <aside className="sticky top-0 hidden h-screen w-[216px] shrink-0 flex-col border-r border-line px-4 py-5 md:flex">
+              <Wordmark />
+              <p className="mt-6 text-[12px] leading-relaxed text-muted">
+                Tally is non-custodial — your wallet is your identity. We never hold keys
+                and never sign transactions for you.
+              </p>
+            </aside>
+
+            <main className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 md:px-8 md:pb-16 md:pt-6">
+              <div className="max-w-md mx-auto py-20">
+                <Wordmark />
+                <h1 className="mt-6 text-[22px] font-semibold tracking-[-0.015em] text-ink">
+                  Connect your Solana wallet
+                </h1>
+                <p className="mt-2 max-w-xl text-[12.5px] leading-relaxed text-muted">
+                  Your wallet becomes your Tally identity. Calls, circles, packets and your track
+                  record are all bound to it — not to a throwaway username.
+                </p>
+
+                <div className="mt-8 space-y-3">
+                  <button
+                    onClick={handleConnect}
+                    disabled={connecting}
+                    className={`w-full rounded-lg px-4 py-2.5 text-[13px] font-medium transition-colors focus-ring ${
+                      connecting
+                        ? "bg-white/[0.05] text-muted cursor-not-allowed"
+                        : "bg-accent text-black hover:bg-accent/90"
+                    }`}
+                  >
+                    {connecting ? "Connecting…" : "Connect wallet"}
+                  </button>
+
+                  {connectError && (
+                    <p className="text-[11.5px] text-danger">{connectError}</p>
+                  )}
+
+                  <p className="mt-4 text-[11px] leading-relaxed text-muted">
+                    Install Phantom or Solflare to connect. Developing locally? You can paste a
+                    base58 Solana address and a base64 signature directly below.
+                  </p>
+
+                  {/* Dev-mode fallback: manual address + signature input */}
+                  <div className="mt-6 border border-line bg-surface rounded-xl p-4">
+                    <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint mb-3">
+                      Dev mode: manual signature
+                    </div>
+                    <div className="space-y-2">
+                      <input
+                        id="dev-address"
+                        placeholder="Base58 Solana address"
+                        className="w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink placeholder:text-faint focus-ring"
+                      />
+                      <input
+                        id="dev-signature"
+                        placeholder="Base64 signature of the nonce"
+                        className="w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink placeholder:text-faint focus-ring"
+                      />
+                      <button
+                        onClick={handleDevConnect}
+                        disabled={connecting}
+                        className="mt-2 w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink focus-ring disabled:opacity-50"
+                      >
+                        Link wallet (dev)
+                      </button>
+                    </div>
+                    <p className="mt-2 text-[10.5px] text-faint">
+                      Get a nonce first: POST /api/wallets/nonce with your address, sign it, then
+                      paste the signature here.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      </Ctx.Provider>
+    );
+  }
+
   return (
-    <Ctx.Provider value={{ me: boot.me, boot, reloadBoot: reload }}>
+    <Ctx.Provider value={ctxValue}>
       <div className="grain min-h-screen bg-bg">
         <div className="relative z-10 mx-auto flex w-full max-w-[1220px]">
           <aside className="sticky top-0 hidden h-screen w-[216px] shrink-0 flex-col border-r border-line px-4 py-5 md:flex">
@@ -137,7 +306,7 @@ export default function App() {
                 </NavLink>
               ))}
               <NavLink
-                to={`/u/${boot.me.handle}`}
+                to={`/u/${me.handle}`}
                 className={({ isActive }) =>
                   `block rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                     isActive ? "bg-white/[0.05] font-medium text-ink" : "text-muted hover:bg-white/[0.025] hover:text-ink"
@@ -176,36 +345,19 @@ export default function App() {
             </div>
 
             <div className="mt-auto space-y-3 pt-6">
-              <div className="rounded-lg border border-line bg-surface p-2.5">
-                <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Acting as</div>
-                <select
-                  value={boot.me.handle}
-                  disabled={switching}
-                  onChange={(e) => switchTo(e.target.value)}
-                  className="mt-1.5 w-full cursor-pointer rounded-md border border-line bg-raised px-2 py-1.5 text-[12.5px] text-ink focus-ring"
+              <div className="flex items-center gap-2 rounded-lg border border-line bg-surface p-2.5">
+                <span className="num truncate text-[11px] text-ink">
+                  {me.handle}
+                  {me.verified && <span className="ml-0.5 text-accent">✓</span>}
+                </span>
+                <button
+                  onClick={logout}
+                  className="ml-auto text-[10px] text-warn hover:text-warn/80"
                 >
-                  {boot.identities.map((i) => (
-                    <option key={i.id} value={i.handle}>
-                      @{i.handle}
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1.5 text-[10.5px] leading-snug text-muted">
-                  Demo identity switch — needed to test claim limits and follows as different people.
-                </p>
-                {boot.sessionReset && (
-                  <p className="mt-1.5 text-[10.5px] leading-snug text-warn">
-                    Your previous identity no longer exists (the demo data was reset). You are browsing as
-                    @{boot.me.handle}.
-                  </p>
-                )}
-                {switchError && (
-                  <p aria-live="polite" className="mt-1.5 text-[10.5px] leading-snug text-danger">
-                    {switchError}
-                  </p>
-                )}
+                  Logout
+                </button>
               </div>
-              <p className="px-1 text-[11.5px] leading-relaxed text-muted">
+              <p className="px-1 text-[10.5px] leading-relaxed text-muted">
                 Non-custodial. Tally never holds keys and never signs a transaction.
               </p>
             </div>
@@ -214,19 +366,9 @@ export default function App() {
           <main className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 md:px-8 md:pb-16 md:pt-6">
             <div className="mb-5 flex items-center justify-between md:hidden">
               <Wordmark />
-              <select
-                value={boot.me.handle}
-                disabled={switching}
-                aria-label="Acting as"
-                onChange={(e) => switchTo(e.target.value)}
-                className="rounded-md border border-line bg-raised px-2 py-1 text-[12px] text-ink focus-ring"
-              >
-                {boot.identities.map((i) => (
-                  <option key={i.id} value={i.handle}>
-                    @{i.handle}
-                  </option>
-                ))}
-              </select>
+              <button onClick={logout} className="text-[10px] text-warn hover:text-warn/80">
+                Logout
+              </button>
             </div>
 
             <Routes>
@@ -256,7 +398,7 @@ export default function App() {
             </NavLink>
           ))}
           <NavLink
-            to={`/u/${boot.me.handle}`}
+            to={`/u/${me.handle}`}
             className={({ isActive }) =>
               `flex-1 py-3 text-center text-[11.5px] ${isActive ? "text-accent" : "text-faint"}`
             }

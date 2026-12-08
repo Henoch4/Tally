@@ -22,6 +22,8 @@ export default function NewCall() {
   const { boot, me } = useApp();
   const navigate = useNavigate();
 
+  if (!boot || !me) return null;
+
   const [form, setForm] = useState({
     tokenSymbol: "",
     tokenMint: "",

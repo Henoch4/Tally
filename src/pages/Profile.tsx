@@ -101,7 +101,7 @@ export default function ProfilePage() {
             {followError}
           </p>
         )}
-        {!isSelf && me.handle && (
+        {!isSelf && me?.handle && (
           <p className="mt-2 text-[11px] text-muted">
             Following sends mirror alerts — not auto-copy. Nothing executes without your approval.
           </p>

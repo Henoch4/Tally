@@ -197,8 +197,18 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   bootstrap: () => jsonFetch<Bootstrap>("/api/bootstrap"),
-  switchUser: (handle: string) =>
-    jsonFetch<{ me: Profile }>("/api/session", { method: "POST", body: JSON.stringify({ handle }) }),
+  authMe: () => jsonFetch<{ authenticated: boolean; identity?: { id: string; handle: string; displayName: string } }>("/api/auth/me"),
+  authLogout: () => jsonFetch<{ loggedOut: boolean }>("/api/auth/logout", { method: "POST" }),
+  walletNonce: (address: string) =>
+    jsonFetch<{ nonce: string; message: string }>("/api/wallets/nonce", {
+      method: "POST",
+      body: JSON.stringify({ address }),
+    }),
+  walletLink: (address: string, signature: string) =>
+    jsonFetch<{ linked: true; address: string; identity: { id: string; handle: string } }>(
+      "/api/wallets/link",
+      { method: "POST", body: JSON.stringify({ address, signature }) },
+    ),
   feed: () => jsonFetch<{ items: CallView[]; alpha: Alpha[]; stats: any }>("/api/feed"),
   call: (id: string) => jsonFetch<CallView & { updates: Update[] }>(`/api/calls/${id}`),
   circles: () => jsonFetch<{ items: Circle[] }>("/api/circles"),

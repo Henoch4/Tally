@@ -12,31 +12,27 @@ import { db } from "../db.ts";
 const NONCE_TTL_MS = 10 * 60_000;
 
 /**
- * Issue a nonce bound to the requesting identity. Binding it matters: without
- * that, anyone could overwrite another user's pending nonce and race them to a
- * link they did not authorise.
+ * Issue a nonce for an address. No identity required yet — the nonce is
+ * bound to the address only. The identity is created or resolved at link time.
  */
-export function issueNonce(address: string, identityId: string): string {
+export function issueNonce(address: string): string {
   const now = Date.now();
   db.run(`DELETE FROM wallet_nonces WHERE expires_at < ?`, [now]);
   const nonce = `tally-${now}-${crypto.randomUUID()}`;
   db.run(
-    `INSERT OR REPLACE INTO wallet_nonces (address, nonce, expires_at, identity_id) VALUES (?, ?, ?, ?)`,
-    [address, nonce, now + NONCE_TTL_MS, identityId],
+    `INSERT OR REPLACE INTO wallet_nonces (address, nonce, expires_at) VALUES (?, ?, ?)`,
+    [address, nonce, now + NONCE_TTL_MS],
   );
   return nonce;
 }
 
 export type NonceResult = { ok: true; nonce: string } | { ok: false; reason: string };
 
-export function consumeNonce(address: string, identityId: string): NonceResult {
+export function consumeNonce(address: string): NonceResult {
   const row = db
-    .query(`SELECT nonce, expires_at, identity_id FROM wallet_nonces WHERE address = ?`)
-    .get(address) as { nonce: string; expires_at: number; identity_id: string | null } | null;
+    .query(`SELECT nonce, expires_at FROM wallet_nonces WHERE address = ?`)
+    .get(address) as { nonce: string; expires_at: number } | null;
   if (!row) return { ok: false, reason: "No pending nonce for this address — request one first." };
-  if (row.identity_id && row.identity_id !== identityId) {
-    return { ok: false, reason: "This nonce was issued to a different session." };
-  }
   if (Date.now() > row.expires_at) {
     db.run(`DELETE FROM wallet_nonces WHERE address = ?`, [address]);
     return { ok: false, reason: "That nonce expired. Request a new one and sign again." };

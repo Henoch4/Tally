@@ -22,17 +22,15 @@ const MAX_ORDER_USD = 100_000;
 const MAX_DECLARED_LIQUIDITY_USD = 50_000_000;
 
 /**
- * The identity switcher is a demo affordance, not authentication. It is on by
- * default for local work; turn it off with TALLY_DEMO_SWITCH=0. A deployed
- * instance must never let anyone become anyone without wallet-signature login.
+ * TALLY_DEMO_SWITCH=1 enables the identity switcher for local testing only.
+ * Default off: every request must carry a valid signed session cookie.
  */
-const DEMO_SWITCH = process.env.TALLY_DEMO_SWITCH !== "0";
+const DEMO_SWITCH = process.env.TALLY_DEMO_SWITCH === "1";
 
 /**
  * The session cookie is an identity id plus an HMAC. Identity ids are public
- * (bootstrap lists them), so an unsigned cookie would let anyone become anyone
- * even with the demo switcher disabled. TALLY_COOKIE_SECRET is required — no
- * fallback, no hardcoded secret.
+ * (bootstrap lists them), so an unsigned cookie would let anyone become anyone.
+ * TALLY_COOKIE_SECRET is required — no fallback, no hardcoded secret.
  */
 const envSecret = process.env.TALLY_COOKIE_SECRET;
 let COOKIE_SECRET: string = envSecret ?? crypto.randomUUID();
@@ -61,7 +59,7 @@ function unsignId(value: string | undefined): string | null {
 
 const rid = (p: string) => `${p}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
-/** Returns null when there is no valid session and no identity to fall back to. */
+/** Returns null when there is no valid session. No auto-login, no fallback. */
 function currentIdentity(c: any): Identity | null {
   const raw = getCookie(c, COOKIE);
   const cookieId = unsignId(raw);
@@ -72,39 +70,45 @@ function currentIdentity(c: any): Identity | null {
     return null;
   }
 
-  if (cookieId) {
-    const fromCookie = q.identity(cookieId);
-    if (fromCookie) return fromCookie;
-    // The cookie names an identity that no longer exists. Never keep serving
-    // the old id, and never pretend the caller is still that person — but do
-    // start a clean session, because a permanent 401 would brick the browser
-    // with no way to recover.
+  if (!cookieId) return null;
+
+  const fromCookie = q.identity(cookieId);
+  if (!fromCookie) {
+    // Cookie names an identity that no longer exists. Start clean.
     deleteCookie(c, COOKIE, { path: "/" });
-    (c as any).set("sessionReset", true);
+    return null;
   }
+  return fromCookie;
+}
 
-  // Auto-login to the demo identity is itself a demo affordance. With the
-  // switcher disabled, an anonymous request stays anonymous.
-  if (!DEMO_SWITCH) return null;
-
-  const fallback = q.identityByHandle("tngl") ?? q.identities()[0] ?? null;
-  if (!fallback) return null;
-  setCookie(c, COOKIE, signId(fallback.id), {
-    path: "/",
-    httpOnly: true,
-    sameSite: "Lax",
-    maxAge: 60 * 60 * 24 * 365,
-  });
-  return fallback;
+/**
+ * Optional identity for read endpoints. Returns null if not authenticated —
+ * the caller decides what public data to show.
+ */
+function optionalIdentity(c: any): Identity | null {
+  return currentIdentity(c);
 }
 
 function requireIdentity(c: any): Identity | Response {
   const me = currentIdentity(c);
-  if (!me) return c.json({ error: "no identities exist — run bun run seed first" }, 401);
+  if (!me) return c.json({ error: "authentication required — connect a wallet first" }, 401);
   return me;
 }
 
 const isIdentity = (v: Identity | Response): v is Identity => !(v instanceof Response);
+
+/** Anonymous identity for unauthenticated readers — canView will reject private/circle calls. */
+function anonIdentity(): Identity {
+  return {
+    id: "anonymous",
+    handle: "anonymous",
+    displayName: "Anonymous",
+    bio: "",
+    createdAt: 0,
+    verified: false,
+    socialHandle: null,
+  };
+}
 
 function maskAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
@@ -192,11 +196,10 @@ function verifiedWalletByAuthor(): Map<string, string> {
 /* --------------------------------- session -------------------------------- */
 
 app.get("/api/bootstrap", (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
+  const me = optionalIdentity(c);
   const records = recordCache();
   return c.json({
-    me: publicIdentity(me, me.id, records),
+    me: me ? publicIdentity(me, me.id, records) : null,
     identities: q.identities().map((i) => ({
       id: i.id,
       handle: i.handle,
@@ -207,8 +210,8 @@ app.get("/api/bootstrap", (c) => {
       ...circle,
       memberCount: q.members(circle.id).length,
     })),
-    follows: q.follows(me.id),
-    myCircleIds: q.circlesFor(me.id).map((m) => m.circleId),
+    follows: me ? q.follows(me.id) : [],
+    myCircleIds: me ? q.circlesFor(me.id).map((m) => m.circleId) : [],
     demo: { identitySwitch: DEMO_SWITCH },
     sessionReset: Boolean((c as any).get("sessionReset")),
     serverTime: Date.now(),
@@ -237,9 +240,7 @@ app.post("/api/session", async (c) => {
 /* ---------------------------------- feed ---------------------------------- */
 
 app.get("/api/feed", (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
-
+  const me = optionalIdentity(c);
   const records = recordCache();
   // The main feed is the public tier. Circle calls live inside their circle,
   // private calls only in their author's own view.
@@ -265,7 +266,7 @@ app.get("/api/feed", (c) => {
 
   return c.json({
     items: ranked.map((item) => ({
-      ...callView(item.call, me, records),
+      ...callView(item.call, me ?? anonIdentity(), records),
       score: item.score,
       reasons: item.reasons,
     })),
@@ -281,13 +282,13 @@ app.get("/api/feed", (c) => {
 /* ---------------------------------- calls --------------------------------- */
 
 app.get("/api/calls/:id", (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
+  const me = optionalIdentity(c);
+  const viewer = me ?? anonIdentity();
   const call = q.call(c.req.param("id"));
   if (!call) return c.json({ error: "not found" }, 404);
-  if (!canView(call, me)) return c.json({ error: "not visible to you" }, 403);
+  if (!canView(call, viewer)) return c.json({ error: "not visible to you" }, 403);
   return c.json({
-    ...callView(call, me),
+    ...callView(call, viewer),
     updates: q.updates(call.id),
   });
 });
@@ -449,15 +450,14 @@ app.post("/api/circles/:slug/join", (c) => {
 });
 
 app.get("/api/circles/:slug", (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
+  const me = optionalIdentity(c);
   const circle = q.circleBySlug(c.req.param("slug"));
   if (!circle) return c.json({ error: "not found" }, 404);
 
   const records = recordCache();
   const members = q.members(circle.id);
   const identities = new Map(q.identities().map((i) => [i.id, i]));
-  const calls = q.callsByCircle(circle.id).filter((call) => canView(call, me));
+  const calls = q.callsByCircle(circle.id).filter((call) => canView(call, me ?? anonIdentity()));
 
   const leaderboard = members
     .map((m) => {
@@ -485,7 +485,7 @@ app.get("/api/circles/:slug", (c) => {
       handle: identities.get(m.identityId)?.handle,
       displayName: identities.get(m.identityId)?.displayName,
     })),
-    calls: calls.map((call) => callView(call, me, records)),
+    calls: calls.map((call) => callView(call, me ?? anonIdentity(), records)),
     alpha: detectAlphaByCircle(
       calls,
       new Map([[circle.id, memberIds]]),
@@ -496,18 +496,17 @@ app.get("/api/circles/:slug", (c) => {
     ),
     leaderboard,
     record: circleRecord(circle.id),
-    isMember: memberIds.has(me.id),
+    isMember: me ? memberIds.has(me.id) : false,
   });
 });
 
 /* --------------------------------- packets -------------------------------- */
 
 app.get("/api/packets", (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
+  const me = optionalIdentity(c);
   const records = recordCache();
-  const myClaims = q.claimsBy(me.id);
-  const myCircleIds = new Set(q.circlesFor(me.id).map((m) => m.circleId));
+  const myClaims = me ? q.claimsBy(me.id) : [];
+  const myCircleIds = me ? new Set(q.circlesFor(me.id).map((m) => m.circleId)) : new Set();
 
   return c.json({
     items: q.packets().map((packet) => {
@@ -515,7 +514,7 @@ app.get("/api/packets", (c) => {
       const creator = q.identity(packet.creatorId);
       // The claimer's answer is not known yet, so the server cannot honestly
       // report a quiz packet as claimable. It never sends the answer either.
-      const check = canClaimPacket(packet, me, myClaims, null);
+      const check = me ? canClaimPacket(packet, me, myClaims, null) : { ok: false, reason: null, amount: 0 };
       const { answer: _answer, ...publicRules } = packet.rules as Record<string, unknown>;
       const membershipBlock =
         packet.circleId && !myCircleIds.has(packet.circleId)
@@ -529,11 +528,11 @@ app.get("/api/packets", (c) => {
         creatorRecord: creator ? records(creator.id) : null,
         slotsLeft: Math.max(0, packet.slots - packet.claimedCount),
         claimable: check.ok && !membershipBlock,
-        claimReason: membershipBlock ?? check.reason,
+        claimReason: membershipBlock ?? (me ? check.reason : "connect a wallet to claim"),
         perSlot: packet.slots > 0 ? packet.totalAmount / packet.slots : 0,
       };
     }),
-    myClaims,
+    myClaims: me ? q.claimsBy(me.id) : [],
   });
 });
 
@@ -597,22 +596,21 @@ app.post("/api/packets/:id/claim", async (c) => {
 /* -------------------------------- profiles -------------------------------- */
 
 app.get("/api/profiles/:handle", (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
+  const me = optionalIdentity(c);
   const identity = q.identityByHandle(c.req.param("handle"));
   if (!identity) return c.json({ error: "not found" }, 404);
 
   const records = recordCache();
   const record = records(identity.id);
-  const calls = q.callsByAuthor(identity.id).filter((call) => canView(call, me));
-  const isFollowing = q.follows(me.id).some((f) => f.followeeId === identity.id);
+  const calls = q.callsByAuthor(identity.id).filter((call) => canView(call, me ?? anonIdentity()));
+  const isFollowing = me ? q.follows(me.id).some((f) => f.followeeId === identity.id) : false;
 
   return c.json({
-    profile: publicIdentity(identity, me.id, records),
+    profile: publicIdentity(identity, me ? me.id : "", records),
     record,
-    calls: calls.map((call) => callView(call, me, records)),
+    calls: calls.map((call) => callView(call, me ?? anonIdentity(), records)),
     isFollowing,
-    isSelf: identity.id === me.id,
+    isSelf: me ? identity.id === me.id : false,
   });
 });
 
@@ -725,58 +723,66 @@ app.get("/api/quote", async (c) => {
 /* --------------------------------- wallets -------------------------------- */
 
 app.post("/api/wallets/nonce", async (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
   const address = String(body.address ?? "");
   if (!isValidAddress(address)) return c.json({ error: "not a valid base58 Solana address" }, 400);
-  const nonce = issueNonce(address, me.id);
+  const nonce = issueNonce(address);
   return c.json({ nonce, message: nonce });
 });
 
 app.post("/api/wallets/link", async (c) => {
-  const me = requireIdentity(c);
-  if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
   const address = String(body.address ?? "");
   const signature = String(body.signature ?? "");
 
   if (!isValidAddress(address)) return c.json({ error: "not a valid base58 Solana address" }, 400);
 
-  const nonce = consumeNonce(address, me.id);
+  const nonce = consumeNonce(address);
   if (!nonce.ok) return c.json({ error: nonce.reason }, 400);
   if (!verifySignature(address, nonce.nonce, signature)) {
     return c.json({ error: "signature does not match this address" }, 400);
   }
 
+  // Find existing identity bound to this wallet, or create a new one.
   const existing = q.walletByAddress(address);
-  if (existing && existing.identityId !== me.id) {
-    return c.json(
-      { error: "that wallet is already bound to another identity — identities are not transferable" },
-      409,
+  let identity: Identity;
+
+  if (existing) {
+    identity = q.identity(existing.identityId)!;
+    if (!identity) return c.json({ error: "bound identity not found" }, 500);
+  } else {
+    // Create a new identity from the wallet address. Handle is derived from
+    // the address prefix so it's deterministic and unique.
+    const handle = `wallet_${address.slice(2, 8)}`;
+    const identityId = rid("idt");
+    const now = Date.now();
+    cmd.insertIdentity.run(identityId, handle, handle, "", now, 0, null);
+    cmd.insertWallet.run(
+      rid("wal"),
+      identityId,
+      address,
+      now,
+      1,
+      null,
     );
+    identity = {
+      id: identityId,
+      handle,
+      displayName: handle,
+      bio: "",
+      createdAt: now,
+      verified: false,
+      socialHandle: null,
+    };
   }
 
-  const alreadyMine = q.wallets(me.id).some((w) => w.address === address);
-  if (!alreadyMine) {
-    try {
-      cmd.insertWallet.run(
-        rid("wal"),
-        me.id,
-        address,
-        Date.now(),
-        q.wallets(me.id).length === 0 ? 1 : 0,
-        null,
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.includes("UNIQUE")) {
-        return c.json({ error: "that wallet was just linked to another identity" }, 409);
-      }
-      throw err;
-    }
-  }
-  return c.json({ linked: true, address });
+  setCookie(c, COOKIE, signId(identity.id), {
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+    maxAge: 60 * 60 * 24 * 365,
+  });
+  return c.json({ linked: true, address, identity: { id: identity.id, handle: identity.handle } });
 });
 
 /* ---------------------------------- misc ---------------------------------- */
@@ -786,6 +792,19 @@ app.get("/api/health", (c) => c.json({ ok: true, time: Date.now() }));
 // Unknown API paths must not fall through to index.html with a 200 — that turns
 // a typo into a successful request that returns HTML.
 app.all("/api/*", (c) => c.json({ error: "unknown endpoint" }, 404));
+
+/* --------------------------------- auth -------------------------------- */
+
+app.get("/api/auth/me", (c) => {
+  const me = currentIdentity(c);
+  if (!me) return c.json({ authenticated: false }, 401);
+  return c.json({ authenticated: true, identity: { id: me.id, handle: me.handle, displayName: me.displayName } });
+});
+
+app.post("/api/auth/logout", (c) => {
+  deleteCookie(c, COOKIE, { path: "/" });
+  return c.json({ loggedOut: true });
+});
 
 // Production: serve the built SPA. In dev, Vite serves it on :5173.
 app.use("/*", serveStatic({ root: "./dist" }));

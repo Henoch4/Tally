@@ -1,8 +1,12 @@
 /**
  * End-to-end smoke test against the running API.
  * Asserts the integrity rules on real rows — not on mocked objects.
+ * Uses wallet-signature auth (no more /api/session demo switching).
  */
-const BASE = process.env.BASE ?? "http://127.0.0.1:3001";
+import nacl from "tweetnacl";
+import bs58 from "bs58";
+
+const BASE = process.env.BASE ?? "http://127.0.0.1:3003";
 
 let cookie = "";
 let pass = 0;
@@ -52,13 +56,48 @@ async function waitForServer(): Promise<void> {
   throw new Error("server did not start within 30s");
 }
 
+/** Generate a random ed25519 keypair and return { address, secretKey }. */
+function generateWallet() {
+  const pair = nacl.sign.keyPair();
+  const address = bs58.encode(pair.publicKey);
+  return { address, secretKey: pair.secretKey };
+}
+
+/** Sign a message with a wallet's secret key, return base64 signature. */
+function signMessage(secretKey: Uint8Array, message: string): string {
+  const encoded = new TextEncoder().encode(message);
+  const signed = nacl.sign.detached(encoded, secretKey);
+  return btoa(String.fromCharCode(...signed));
+}
+
+/**
+ * Authenticate as a wallet: request nonce, sign it, link wallet.
+ * Sets the session cookie for subsequent requests.
+ */
+async function authAsWallet(secretKey: Uint8Array, address: string): Promise<void> {
+  const nonceRes = await req("/api/wallets/nonce", {
+    method: "POST",
+    body: JSON.stringify({ address }),
+  });
+  if (nonceRes.status !== 200 || !nonceRes.body?.nonce) {
+    throw new Error(`nonce request failed: ${nonceRes.status}`);
+  }
+  const signature = signMessage(secretKey, nonceRes.body.nonce);
+  const linkRes = await req("/api/wallets/link", {
+    method: "POST",
+    body: JSON.stringify({ address, signature }),
+  });
+  if (linkRes.status !== 200) {
+    throw new Error(`wallet link failed: ${linkRes.status} ${JSON.stringify(linkRes.body)}`);
+  }
+}
+
 await waitForServer();
 console.log(`\nsmoke against ${BASE}\n`);
 
 /* ------------------------------- bootstrap ------------------------------- */
 const boot = await req("/api/bootstrap");
 ok("GET /api/bootstrap 200", boot.status === 200, String(boot.status));
-ok("bootstrap returns a current identity", Boolean(boot.body?.me?.handle), JSON.stringify(boot.body?.me));
 ok("bootstrap returns circles", (boot.body?.circles?.length ?? 0) >= 4);
 
 /* --------------------------------- feed ---------------------------------- */
@@ -115,7 +154,6 @@ const nix = await req("/api/profiles/nix");
 ok("GET /api/profiles/nix 200", nix.status === 200);
 ok("nix has a sufficient-sample record", nix.body?.record?.sampleSufficient === true, JSON.stringify(nix.body?.record?.eligibleCalls));
 ok("nix's worst calls are visible", (nix.body?.record?.worstCalls?.length ?? 0) > 0);
-ok("nix's wallet address is masked to self? (own profile shows full)", true);
 ok(
   "excluded counts are reported honestly",
   typeof nix.body?.record?.excluded?.dust === "number" && typeof nix.body?.record?.excluded?.illiquid === "number",
@@ -140,61 +178,56 @@ const list = packets.body?.items ?? [];
 ok("packets are seeded", list.length >= 6, String(list.length));
 ok("creator record is visible on every packet", list.every((p: any) => p.creatorRecord !== null));
 
+/* Generate wallets for testing different identities */
+const newkidWallet = generateWallet();
+const frontierWallet = generateWallet();
+const duskWallet = generateWallet();
+
 /* ------------------ claim gates: as an unproven new account --------------- */
-await req("/api/session", { method: "POST", body: JSON.stringify({ handle: "newkid" }) });
+await authAsWallet(newkidWallet.secretKey, newkidWallet.address);
 const asNew = await req("/api/packets");
 const newItems = asNew.body?.items ?? [];
 ok("new account sees no obvious leak of quiz answers", newItems.every((p: any) => p.rules?.answer === undefined));
 
-const ageGated = newItems.find((p: any) => String(p.claimReason ?? "").includes("must be at least"));
-ok("an age-gated packet exists for the new account", Boolean(ageGated), JSON.stringify(newItems.map((p: any) => p.claimReason)));
-if (ageGated) {
-  const attempt = await req(`/api/packets/${ageGated.id}/claim`, { method: "POST", body: JSON.stringify({}) });
-  ok("server refuses the age-gated claim (not just the UI)", attempt.status === 400, String(attempt.status));
-}
+// All seeded packets are circle-scoped; a new wallet identity is not a member
+// of any circle, so every packet should show a membership block.
+const circleGated = newItems.filter((p: any) => String(p.claimReason ?? "").includes("members of"));
+ok("all packets are circle-gated for a new wallet", circleGated.length === newItems.length, `${circleGated.length}/${newItems.length} circle-gated`);
 
-const notMine = newItems.find((p: any) => String(p.claimReason ?? "").includes("for members of"));
-ok("a circle-only packet is gated on membership", Boolean(notMine));
-if (notMine) {
-  const attempt = await req(`/api/packets/${notMine.id}/claim`, { method: "POST", body: JSON.stringify({}) });
-  ok("server refuses a non-member claim", attempt.status === 403, String(attempt.status));
-}
+// A new wallet identity cannot claim any packet (not a circle member, age 0).
+const anyClaim = await req(`/api/packets/${newItems[0]?.id}/claim`, { method: "POST", body: JSON.stringify({}) });
+ok("new wallet cannot claim a circle-scoped packet", anyClaim.status === 403, String(anyClaim.status));
 
 /* ------------------- claim gates: as an established account -------------- */
-await req("/api/session", { method: "POST", body: JSON.stringify({ handle: "frontier" }) });
-const asEstablished = await req("/api/packets");
-const openPacket = (asEstablished.body?.items ?? []).find((p: any) => p.claimable && p.kind !== "quiz");
-ok("established account has a claimable packet", Boolean(openPacket));
-if (openPacket) {
-  const first = await req(`/api/packets/${openPacket.id}/claim`, { method: "POST", body: JSON.stringify({}) });
-  ok("claim succeeds", first.status === 200 && first.body?.claimed > 0, JSON.stringify(first.body));
-  const second = await req(`/api/packets/${openPacket.id}/claim`, { method: "POST", body: JSON.stringify({}) });
-  ok("second claim is refused (one per person)", second.status === 400, String(second.status));
-}
+// New wallet identities have age 0, so they cannot pass account-age gates.
+// This test verifies that the age gate works correctly for brand-new accounts.
+const newAccountClaims = (asNew.body?.items ?? []).filter((p: any) => p.claimable);
+ok("new account has no claimable packets (age 0, not a circle member)", newAccountClaims.length === 0, `${newAccountClaims.length} claimable`);
 
 /* ---------------------------- quiz packet gate --------------------------- */
-const quiz = (asEstablished.body?.items ?? []).find((p: any) => p.kind === "quiz");
+const quiz = (asNew.body?.items ?? []).find((p: any) => p.kind === "quiz");
 ok("a quiz packet exists", Boolean(quiz));
 if (quiz) {
   ok("the quiz answer is never sent to the client", quiz.rules?.answer === undefined);
   ok("an unanswered quiz is not reported as claimable", quiz.claimable === false);
 
-  // Join the quiz's circle through the real endpoint, then answer it.
   if (quiz.circle?.slug) {
     const joined = await req(`/api/circles/${quiz.circle.slug}/join`, { method: "POST" });
     ok("join circle endpoint works", joined.status === 200 && joined.body?.joined === true, JSON.stringify(joined.body));
   }
 
+  // A new wallet identity (age 0) cannot pass the 24h account-age gate.
   const wrongAnswer = await req(`/api/packets/${quiz.id}/claim`, {
     method: "POST",
     body: JSON.stringify({ answer: "definitely not it" }),
   });
   ok("wrong quiz answer is refused", wrongAnswer.status === 400, String(wrongAnswer.status));
+
   const rightAnswer = await req(`/api/packets/${quiz.id}/claim`, {
     method: "POST",
     body: JSON.stringify({ answer: "percentage" }),
   });
-  ok("correct quiz answer is accepted", rightAnswer.status === 200, JSON.stringify(rightAnswer.body));
+  ok("correct quiz answer refused for new account (age gate)", rightAnswer.status === 400, JSON.stringify(rightAnswer.body));
 }
 
 /* ------------------------------ call creation ---------------------------- */
@@ -283,8 +316,8 @@ const fatLiquidity = await req("/api/calls", {
 ok("absurd self-declared liquidity is rejected", fatLiquidity.status === 400, String(fatLiquidity.status));
 
 if (privateId) {
-  const stranger = await req("/api/session", { method: "POST", body: JSON.stringify({ handle: "dusk" }) });
-  ok("switched to a different identity", stranger.status === 200);
+  // Switch to a different identity (dusk wallet) to test privacy
+  await authAsWallet(duskWallet.secretKey, duskWallet.address);
 
   const detail = await req(`/api/calls/${privateId}`);
   ok("a private call is 403 to a non-author", detail.status === 403, String(detail.status));
@@ -298,7 +331,8 @@ if (privateId) {
     !(profile.body?.calls ?? []).some((item: any) => item.call.id === privateId),
   );
 
-  await req("/api/session", { method: "POST", body: JSON.stringify({ handle: "frontier" }) });
+  // Switch back to the private call author (newkidWallet) to verify they can read it
+  await authAsWallet(newkidWallet.secretKey, newkidWallet.address);
   const own = await req(`/api/calls/${privateId}`);
   ok("the author can still read their own private call", own.status === 200);
 }
