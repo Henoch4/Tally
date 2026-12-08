@@ -172,8 +172,8 @@ export default function NewCall() {
                 className="input num"
               />
             </Field>
-            <Field label="Size band" hint="a band, never an exact amount">
-              <select value={form.sizeBand} onChange={(e) => set("sizeBand", e.target.value)} className="input">
+            <Field label="Size band" hint="a band, never an exact amount" htmlFor="size-band">
+              <select id="size-band" value={form.sizeBand} onChange={(e) => set("sizeBand", e.target.value)} className="input">
                 {BANDS.map((b) => (
                   <option key={b.value} value={b.value}>
                     {b.label}
@@ -181,8 +181,8 @@ export default function NewCall() {
                 ))}
               </select>
             </Field>
-            <Field label="Horizon">
-              <select value={form.horizon} onChange={(e) => set("horizon", e.target.value)} className="input">
+            <Field label="Horizon" htmlFor="horizon">
+              <select id="horizon" value={form.horizon} onChange={(e) => set("horizon", e.target.value)} className="input">
                 {HORIZONS.map((h) => (
                   <option key={h.value} value={h.value}>
                     {h.label}
@@ -225,8 +225,8 @@ export default function NewCall() {
         <Card className="p-4">
           <SectionLabel>Visibility and disclosure</SectionLabel>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Field label="Who sees this">
-              <select value={form.visibility} onChange={(e) => set("visibility", e.target.value)} className="input">
+            <Field label="Who sees this" htmlFor="visibility">
+              <select id="visibility" value={form.visibility} onChange={(e) => set("visibility", e.target.value)} className="input">
                 <option value="public">Public feed</option>
                 <option value="circle">Circle only</option>
                 <option value="private">Private (only me)</option>
@@ -235,8 +235,9 @@ export default function NewCall() {
             <Field
               label="Circle"
               hint={form.visibility === "circle" ? "required for circle-only calls" : "optional — counts toward that circle's consensus"}
+              htmlFor="circle-id"
             >
-              <select value={form.circleId} onChange={(e) => set("circleId", e.target.value)} className="input">
+              <select id="circle-id" value={form.circleId} onChange={(e) => set("circleId", e.target.value)} className="input">
                 <option value="">No circle</option>
                 {myCircles.map((circle) => (
                   <option key={circle.id} value={circle.id}>
@@ -303,14 +304,16 @@ function Field({
   hint,
   children,
   className = "",
+  htmlFor,
 }: {
   label: string;
   hint?: string;
   children: React.ReactNode;
   className?: string;
+  htmlFor?: string;
 }) {
   return (
-    <label className={`block ${className}`}>
+    <label className={`block ${className}`} htmlFor={htmlFor}>
       <span className="mb-1 flex items-baseline justify-between gap-2">
         <span className="text-[11.5px] text-muted">{label}</span>
         {hint && <span className="text-[10px] text-faint">{hint}</span>}

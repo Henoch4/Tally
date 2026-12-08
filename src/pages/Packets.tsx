@@ -13,7 +13,7 @@ const KIND: Record<Packet["kind"], { label: string; blurb: string; tone: "accent
 
 export default function Packets() {
   const { data, loading, error, reload } = useAsync(() => api.packets(), []);
-  const [claimed, setClaimed] = useState<Record<string, number>>({});
+  const [claimed, setClaimed] = useState<Record<string, { amount: number; status: string; txSignature: string | null }>>({});
 
   return (
     <div className="mx-auto max-w-[1080px]">
@@ -45,9 +45,9 @@ export default function Packets() {
           <PacketCard
             key={packet.id}
             packet={packet}
-            claimedAmount={claimed[packet.id]}
-            onClaimed={(amount) => {
-              setClaimed((prev) => ({ ...prev, [packet.id]: amount }));
+            claimed={claimed[packet.id]}
+            onClaimed={(result) => {
+              setClaimed((prev) => ({ ...prev, [packet.id]: result }));
               reload();
             }}
           />
@@ -62,7 +62,7 @@ export default function Packets() {
           <li>· slot count caps the pool</li>
           <li>· new accounts get a smaller maximum claim</li>
           <li>· quiz packets require the right answer</li>
-          <li>· claims are ledgered, not settled on-chain in this MVP</li>
+          <li>· claims are settled from the operator reserve wallet</li>
         </ul>
       </Card>
     </div>
@@ -71,12 +71,12 @@ export default function Packets() {
 
 function PacketCard({
   packet,
-  claimedAmount,
+  claimed,
   onClaimed,
 }: {
   packet: Packet;
-  claimedAmount?: number;
-  onClaimed: (amount: number) => void;
+  claimed?: { amount: number; status: string; txSignature: string | null };
+  onClaimed: (result: { amount: number; status: string; txSignature: string | null }) => void;
 }) {
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,7 +90,11 @@ function PacketCard({
     setErr(null);
     try {
       const res = await api.claim(packet.id, answer);
-      onClaimed(res.claimed);
+      onClaimed({
+        amount: res.claimed,
+        status: res.status,
+        txSignature: res.txSignature,
+      });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "claim failed");
     } finally {
@@ -156,24 +160,40 @@ function PacketCard({
               value={answer}
               onChange={(e) => setAnswer(e.target.value)}
               placeholder="Your answer"
-              disabled={Boolean(claimedAmount)}
+              disabled={Boolean(claimed)}
               className="mt-1.5 w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink placeholder:text-faint focus-ring"
             />
           </div>
         )}
 
-        {!claimedAmount && !empty && !packet.claimable && packet.claimReason && (
-          <p className="mb-2 text-[11.5px] leading-snug text-warn">{packet.claimReason}</p>
+        {!claimed && !empty && !packet.claimable && packet.claimReason && (
+          <p aria-live="polite" className="mb-2 text-[11.5px] leading-snug text-warn">
+            {packet.claimReason}
+          </p>
         )}
 
-        {claimedAmount != null ? (
-          <div className="rounded-lg border border-accent/25 bg-accent/[0.07] px-2.5 py-2">
-            <div className="text-[12px] font-medium text-accent">
-              Claimed {claimedAmount.toFixed(4)} {packet.tokenSymbol}
+        {claimed ? (
+          <div className={`rounded-lg px-2.5 py-2 ${
+            claimed.status === "settled"
+              ? "border border-accent/25 bg-accent/[0.07]"
+              : "border border-danger/25 bg-danger/[0.07]"
+          }`}>
+            <div className={`text-[12px] font-medium ${
+              claimed.status === "settled" ? "text-accent" : "text-danger"
+            }`}>
+              {claimed.status === "settled" ? "Claimed" : "Claim failed"}
+              {claimed.amount.toFixed(4)} {packet.tokenSymbol}
             </div>
-            <p className="mt-0.5 text-[10.5px] text-accent/70">
-              Ledgered in this MVP. No token transfer was signed or broadcast.
-            </p>
+            {claimed.status === "settled" && claimed.txSignature && (
+              <p className="mt-0.5 text-[10.5px] text-accent/70 truncate">
+                Tx: {claimed.txSignature}
+              </p>
+            )}
+            {claimed.status === "failed" && (
+              <p className="mt-0.5 text-[10.5px] text-danger/70">
+                Settlement failed — an operator will reconcile.
+              </p>
+            )}
           </div>
         ) : (
           <button
@@ -189,7 +209,7 @@ function PacketCard({
           </button>
         )}
 
-        {err && <p className="mt-2 text-[11.5px] text-danger">{err}</p>}
+        {err && <p aria-live="polite" className="mt-2 text-[11.5px] text-danger">{err}</p>}
       </div>
     </Card>
   );

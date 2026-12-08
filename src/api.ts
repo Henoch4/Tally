@@ -234,10 +234,17 @@ export const api = {
   packets: () => jsonFetch<{ items: Packet[]; myClaims: any[] }>("/api/packets"),
   joinCircle: (slug: string) =>
     jsonFetch<{ joined: boolean; note?: string | null }>(`/api/circles/${slug}/join`, { method: "POST" }),
-  claim: (id: string, answer?: string) =>
-    jsonFetch<{ claimed: number }>(`/api/packets/${id}/claim`, {
+  claim: (id: string, answer?: string, requestId?: string) =>
+    jsonFetch<{
+      claimed: number;
+      simulated: boolean;
+      status: string;
+      txSignature: string | null;
+      error: string | null;
+      note: string;
+    }>(`/api/packets/${id}/claim`, {
       method: "POST",
-      body: JSON.stringify({ answer }),
+      body: JSON.stringify({ answer, request_id: requestId }),
     }),
   profile: (handle: string) =>
     jsonFetch<{ profile: Profile; record: Record; calls: CallView[]; isFollowing: boolean; isSelf: boolean }>(

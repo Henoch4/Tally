@@ -30,7 +30,7 @@ export function Pill({
 
 export function StatusPill({ status }: { status: CallStatus }) {
   if (status === "target") return <Pill tone="accent">TARGET HIT</Pill>;
-  if (status === "invalidated") return <Pill tone="danger">WRONG — INVALIDATED</Pill>;
+  if (status === "invalidated") return <Pill tone="danger">WRONG INVALIDATED</Pill>;
   if (status === "closed") return <Pill tone="neutral">CLOSED</Pill>;
   return <Pill tone="neutral">OPEN</Pill>;
 }
@@ -80,7 +80,7 @@ export function Stat({
     tone === "accent" ? "text-accent" : tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : "text-ink";
   return (
     <div className="min-w-0">
-      <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">{label}</div>
+      <div className="text-[9px] font-medium uppercase tracking-[0.09em] text-faint">{label}</div>
       <div className={`num mt-1 text-[15px] font-semibold leading-none ${color}`}>{value}</div>
       {sub && <div className="mt-1 truncate text-[11px] text-faint">{sub}</div>}
     </div>
@@ -125,7 +125,7 @@ export function Empty({ title, body }: { title: string; body: string }) {
 export function Spinner({ label = "Loading" }: { label?: string }) {
   return (
     <div role="status" aria-live="polite" className="flex items-center gap-2.5 py-10 text-[12px] text-muted">
-      <span className="h-3 w-3 animate-spin rounded-full border border-line border-t-accent" />
+      <span className="h-3 w-3 animate-spin rounded-full border border-line border-t-accent" aria-hidden="true" />
       {label}
     </div>
   );

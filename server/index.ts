@@ -633,7 +633,8 @@ app.post("/api/packets/:id/claim", async (c) => {
         requestId,
         Date.now()
       );
-      cmd.claimSlot.run(fresh.id);
+      // NOTE: claimSlot is NOT incremented here. It only runs after settlement
+      // succeeds, so a failed transfer never consumes a slot.
       return { ok: true as const, amount, claimId };
     })();
 
@@ -648,6 +649,15 @@ app.post("/api/packets/:id/claim", async (c) => {
         txSignature: result.txHash,
         note: result.status === "settled" ? "Claim settled on-chain." : "Claim settlement pending or failed.",
       });
+    }
+
+    // Reserve balance check at claim time (not just list time) — the reserve
+    // could have been drained between page load and click.
+    if (packet.tokenMint) {
+      const reserveBal = await getReserveBalance(packet.tokenMint);
+      if (reserveBal == null || reserveBal < packet.totalAmount - packet.totalSent) {
+        return c.json({ error: "Reserve balance insufficient — packet cannot be paid out right now." }, 402);
+      }
     }
 
     // Settle: transfer tokens from the reserve wallet to the claimer's linked wallet.
@@ -683,6 +693,13 @@ app.post("/api/packets/:id/claim", async (c) => {
           "Settlement succeeded but no tx signature returned",
           claimId
         );
+        return c.json({
+          claimed: result.amount,
+          simulated: false,
+          status: "failed",
+          txSignature: null,
+          error: "Settlement succeeded but no tx signature returned.",
+        });
       } else {
         cmd.settleClaim.run(
           "settled",
@@ -692,6 +709,7 @@ app.post("/api/packets/:id/claim", async (c) => {
           null,
           claimId
         );
+        cmd.claimSlot.run(packet.id);
         cmd.updatePacketSent.run(result.amount, packet.id);
       }
     } else {
@@ -703,22 +721,21 @@ app.post("/api/packets/:id/claim", async (c) => {
         settlement.error ?? "Unknown settlement error",
         claimId
       );
+      return c.json({
+        claimed: result.amount,
+        simulated: false,
+        status: "failed",
+        txSignature: null,
+        error: settlement.error ?? "Settlement failed.",
+      });
     }
-
-    return c.json({
-      claimed: result.amount,
-      simulated: false,
-      status: settlement.ok ? "settled" : "failed",
-      txSignature: settlement.txSignature,
-      error: settlement.error,
-      note: settlement.ok
-        ? "Tokens transferred from the reserve wallet."
-        : "Claim recorded but settlement failed — an operator will reconcile.",
-    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (message.includes("UNIQUE")) {
+    if (message.includes("claims_one_per_person")) {
       return c.json({ error: "You have already claimed from this packet." }, 400);
+    }
+    if (message.includes("claims_request_id")) {
+      return c.json({ error: "This claim request has already been processed." }, 409);
     }
     throw err;
   }

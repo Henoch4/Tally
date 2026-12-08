@@ -6,7 +6,7 @@
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 
-const BASE = process.env.BASE ?? "http://127.0.0.1:3005";
+const BASE = process.env.BASE ?? "http://127.0.0.1:3006";
 
 let cookie = "";
 let pass = 0;

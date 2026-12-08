@@ -296,6 +296,7 @@ export default function App() {
                   key={item.to}
                   to={item.to}
                   end={(item as any).exact}
+                  aria-current="page"
                   className={({ isActive }) =>
                     `block rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                       isActive ? "bg-white/[0.05] font-medium text-ink" : "text-muted hover:bg-white/[0.025] hover:text-ink"
@@ -307,6 +308,7 @@ export default function App() {
               ))}
               <NavLink
                 to={`/u/${me.handle}`}
+                aria-current="page"
                 className={({ isActive }) =>
                   `block rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                     isActive ? "bg-white/[0.05] font-medium text-ink" : "text-muted hover:bg-white/[0.025] hover:text-ink"
@@ -348,11 +350,11 @@ export default function App() {
               <div className="flex items-center gap-2 rounded-lg border border-line bg-surface p-2.5">
                 <span className="num truncate text-[11px] text-ink">
                   {me.handle}
-                  {me.verified && <span className="ml-0.5 text-accent">✓</span>}
+                  {me.verified && <span className="ml-0.5 text-accent" aria-label="verified">VERIFIED</span>}
                 </span>
                 <button
                   onClick={logout}
-                  className="ml-auto text-[10px] text-warn hover:text-warn/80"
+                  className="ml-auto text-[10px] text-danger hover:text-danger/80"
                 >
                   Logout
                 </button>
@@ -366,7 +368,7 @@ export default function App() {
           <main className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 md:px-8 md:pb-16 md:pt-6">
             <div className="mb-5 flex items-center justify-between md:hidden">
               <Wordmark />
-              <button onClick={logout} className="text-[10px] text-warn hover:text-warn/80">
+              <button onClick={logout} className="text-[10px] text-danger hover:text-danger/80">
                 Logout
               </button>
             </div>
@@ -384,12 +386,16 @@ export default function App() {
           </main>
         </div>
 
-        <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-bg/95 backdrop-blur md:hidden">
+        <nav
+          className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-bg/95 backdrop-blur md:hidden"
+          aria-label="Bottom navigation"
+        >
           {NAV.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={(item as any).exact}
+              aria-current="page"
               className={({ isActive }) =>
                 `flex-1 py-3 text-center text-[11.5px] ${isActive ? "text-accent" : "text-faint"}`
               }
@@ -399,6 +405,7 @@ export default function App() {
           ))}
           <NavLink
             to={`/u/${me.handle}`}
+            aria-current="page"
             className={({ isActive }) =>
               `flex-1 py-3 text-center text-[11.5px] ${isActive ? "text-accent" : "text-faint"}`
             }
