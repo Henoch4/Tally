@@ -62,12 +62,14 @@ export default function Feed() {
   const [alpha, setAlpha] = useState<Alpha[]>([]);
   useEffect(() => {
     cancelledRef.current = false;
-    fetchFeed(cursor, false);
+    setCursor(null);
+    setItems([]);
+    fetchFeed(null, false);
     return () => {
       cancelledRef.current = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, cursor]);
+  }, [filter]);
 
   const loadMore = () => {
     if (loadingMore || !hasMore) return;
