@@ -12,8 +12,9 @@ import { canClaimPacket, clampToPool, remainingPacketAmount } from "./domain/pac
 import type { Call, Identity } from "./domain/types.ts";
 import { fetchPrices, fetchQuote } from "./solana/prices.ts";
 import { consumeNonce, isValidAddress, issueNonce, verifySignature } from "./solana/wallets.ts";
-import { settleClaim, getReserveAddress, getReserveBalance } from "./solana/settlement.ts";
+import { settleClaim, getEscrowAddress, getEscrowBalance } from "./solana/settlement.ts";
 import { Connection, PublicKey } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 
 const app = new Hono();
 
@@ -730,19 +731,6 @@ app.get("/api/packets", async (c) => {
   const myClaims = me ? q.claimsBy(me.id) : [];
   const myCircleIds = me ? new Set(q.circlesFor(me.id).map((m) => m.circleId)) : new Set();
 
-  // Reserve balance check: if the reserve is not configured or has no balance
-  // for a packet's mint, packets are not claimable.
-  const reserveAddress = getReserveAddress();
-  const reserveConfigured = Boolean(reserveAddress);
-  const reserveBalances = new Map<string, number | null>();
-  if (reserveConfigured) {
-    for (const packet of q.packets()) {
-      if (packet.tokenMint && !reserveBalances.has(packet.tokenMint)) {
-        reserveBalances.set(packet.tokenMint, await getReserveBalance(packet.tokenMint));
-      }
-    }
-  }
-
   return c.json({
     items: await Promise.all(
       q.packets().map(async (packet) => {
@@ -757,15 +745,13 @@ app.get("/api/packets", async (c) => {
             ? `This packet is for members of ${circle?.name ?? "a circle"} only.`
             : null;
 
-        // Reserve check: a packet is only claimable if the reserve is configured
-        // and has sufficient balance for this mint.
-        let reserveBlock: string | null = null;
-        if (!reserveConfigured) {
-          reserveBlock = "Reserve wallet not configured — operator must set TALLY_RESERVE_PRIVATE_KEY.";
-        } else if (packet.tokenMint) {
-          const bal = reserveBalances.get(packet.tokenMint) ?? null;
-          if (bal == null || bal < packet.totalAmount - packet.totalSent) {
-            reserveBlock = `Reserve balance insufficient for ${packet.tokenSymbol}.`;
+        // Escrow balance check: a packet is only claimable if its escrow wallet
+        // has sufficient balance for this mint.
+        let escrowBlock: string | null = null;
+        if (packet.tokenMint) {
+          const escrowBal = await getEscrowBalance(packet.id, packet.tokenMint);
+          if (escrowBal == null || escrowBal < packet.totalAmount - packet.totalSent) {
+            escrowBlock = `Escrow balance insufficient for ${packet.tokenSymbol}.`;
           }
         }
 
@@ -776,8 +762,8 @@ app.get("/api/packets", async (c) => {
           creatorHandle: creator?.handle ?? "unknown",
           creatorRecord: creator ? records(creator.id) : null,
           slotsLeft: Math.max(0, packet.slots - packet.claimedCount),
-          claimable: check.ok && !membershipBlock && !reserveBlock,
-          claimReason: reserveBlock ?? membershipBlock ?? (me ? check.reason : "connect a wallet to claim"),
+          claimable: check.ok && !membershipBlock && !escrowBlock,
+          claimReason: escrowBlock ?? membershipBlock ?? (me ? check.reason : "connect a wallet to claim"),
           perSlot: packet.slots > 0 ? packet.totalAmount / packet.slots : 0,
         };
       })
@@ -871,16 +857,16 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
       });
     }
 
-    // Reserve balance check at claim time (not just list time) — the reserve
+    // Reserve balance check at claim time (not just list time) — the escrow
     // could have been drained between page load and click.
     if (packet.tokenMint) {
-      const reserveBal = await getReserveBalance(packet.tokenMint);
-      if (reserveBal == null || reserveBal < packet.totalAmount - packet.totalSent) {
-        return c.json({ error: "Reserve balance insufficient — packet cannot be paid out right now." }, 402);
+      const escrowBal = await getEscrowBalance(packet.id, packet.tokenMint);
+      if (escrowBal == null || escrowBal < packet.totalAmount - packet.totalSent) {
+        return c.json({ error: "Escrow balance insufficient — packet cannot be paid out right now." }, 402);
       }
     }
 
-    // Settle: transfer tokens from the reserve wallet to the claimer's linked wallet.
+    // Settle: transfer tokens from the escrow wallet to the claimer's linked wallet.
     const claimerWallet = q.wallets(me.id).find((w) => w.verifiedAt !== null);
     let settlement: { ok: boolean; txSignature: string | null; error: string | null };
 
@@ -890,6 +876,7 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
       settlement = { ok: false, txSignature: null, error: "Packet has no token mint configured." };
     } else {
       settlement = await settleClaim({
+        packetId: packet.id,
         toAddress: claimerWallet.address,
         tokenMint: packet.tokenMint,
         amount: result.amount,
@@ -1154,31 +1141,44 @@ app.post("/api/wallets/link", async (c) => {
 });
 
 app.get("/api/reserve/proof", async (c) => {
-  const address = getReserveAddress();
-  if (!address) {
-    return c.json(
-      { error: "Reserve wallet not configured — set TALLY_RESERVE_PRIVATE_KEY" },
-      503
-    );
-  }
-
-  // Return the signed reserve address and its SOL balance. Token balances
-  // require knowing which mints to check — clients should query per-packet.
-  const connection = new Connection(
-    process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com",
-    "confirmed"
+  // Show escrow wallets for all packets with token mints.
+  // Each packet has its own escrow wallet — clients can verify balances per mint.
+  const packets = q.packets().filter((p) => p.tokenMint);
+  const escrowProofs = await Promise.all(
+    packets.map(async (packet) => {
+      const address = getEscrowAddress(packet.id);
+      if (!address) return null;
+      const connection = new Connection(
+        process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com",
+        "confirmed"
+      );
+      try {
+        const address = await getEscrowAddress(packet.id);
+        if (!address) return { packetId: packet.id, tokenMint: packet.tokenMint, address: null, balance: null };
+        const mintPubkey = new PublicKey(packet.tokenMint!);
+        const fromPubkey = new PublicKey(address);
+        const fromAta = getAssociatedTokenAddressSync(mintPubkey, fromPubkey);
+        const balance = await connection.getTokenAccountBalance(fromAta);
+        return {
+          packetId: packet.id,
+          tokenMint: packet.tokenMint,
+          address,
+          balance: Number(balance.value.uiAmountString) ?? null,
+        };
+      } catch {
+        return {
+          packetId: packet.id,
+          tokenMint: packet.tokenMint,
+          address,
+          balance: null,
+        };
+      }
+    })
   );
-  try {
-    const balance = await connection.getBalance(new PublicKey(address));
-    return c.json({
-      address,
-      solBalanceLamports: Number(balance),
-      solBalance: Number(balance) / 1_000_000_000,
-      note: "Reserve wallet public address and SOL balance. Token balances vary per mint.",
-    });
-  } catch (err) {
-    return c.json({ error: "Could not fetch reserve balance", address }, 503);
-  }
+  return c.json({
+    items: escrowProofs.filter(Boolean),
+    note: "Each packet has its own escrow wallet. Claims are settled from escrow — no central reserve.",
+  });
 });
 
 /* --------------------------------- tokens -------------------------------- */

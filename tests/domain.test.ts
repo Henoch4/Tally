@@ -75,6 +75,7 @@ function mkPacket(o: Partial<Packet> = {}): Packet {
     tokenSymbol: "JUP",
     tokenMint: null,
     decimals: 9,
+    escrowAddress: null,
     totalAmount: 100,
     depositedAmount: 100,
     totalSent: 0,

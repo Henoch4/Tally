@@ -117,6 +117,8 @@ export interface Packet {
   totalSent: number;
   slots: number;
   claimedCount: number;
+  /** Escrow wallet address holding this packet's token pool. Claimers sign transfers from here. */
+  escrowAddress: string | null;
   /** Quiz answer, call reference, streak rule, etc. */
   rules: {
     question?: string;

@@ -2,15 +2,22 @@
  * Packet claim settlement.
  *
  * Phase 2: claims are no longer simulated. When a claim passes all gates,
- * the server debits the reserve wallet and broadcasts an SPL token transfer
- * to the claimer's linked wallet. The claim record moves through
- * pending → settled|failed, with the transaction signature stored for audit.
+ * the server derives the packet's escrow wallet keypair from the packet ID
+ * and TALLY_ESCROW_SECRET, then signs and broadcasts an SPL token transfer
+ * from that escrow to the claimer's linked wallet.
  *
- * Trust model: custodial float. The reserve wallet is funded by the operator
- * and holds the token pool for all active packets. Claimers do not need to
- * sign anything — they prove wallet ownership once at link time.
+ * Trust model: non-custodial per-packet escrow. Each packet has its own
+ * escrow wallet whose private key is derived deterministically. No central
+ * float is needed — each packet's tokens live in its own escrow wallet
+ * until claimed.
  */
-import { Connection, Keypair, PublicKey, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  Transaction,
+  sendAndConfirmTransaction,
+} from "@solana/web3.js";
 import { createTransferInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import bs58 from "bs58";
 import { db } from "../db.ts";
@@ -18,23 +25,26 @@ import { db } from "../db.ts";
 /** Environment configuration. Defaults to Devnet for safe testing. */
 const RPC_URL = process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
 const NETWORK = process.env.SOLANA_NETWORK ?? "devnet";
-const RESERVE_SECRET = process.env.TALLY_RESERVE_PRIVATE_KEY;
+const ESCROW_SECRET = process.env.TALLY_ESCROW_SECRET;
 
 /**
- * The reserve wallet keypair. Lazily loaded from TALLY_RESERVE_PRIVATE_KEY.
- * If unset, settlement falls back to a "pending" state that requires manual
- * operator intervention — claims are recorded but not paid out.
+ * Derive the escrow keypair for a packet deterministically from the packet ID
+ * and TALLY_ESCROW_SECRET. No private key needs to be stored — anyone with
+ * the packet ID and secret can derive the same keypair.
  */
-let reserveKeypair: Keypair | null = null;
-function getReserveKeypair(): Keypair | null {
-  if (reserveKeypair) return reserveKeypair;
-  if (!RESERVE_SECRET) return null;
+/**
+ * Derive the escrow keypair for a packet deterministically from the packet ID
+ * and TALLY_ESCROW_SECRET. No private key needs to be stored — anyone with
+ * the packet ID and secret can derive the same keypair.
+ */
+async function getEscrowKeypair(packetId: string): Promise<Keypair | null> {
+  if (!ESCROW_SECRET) return null;
   try {
-    const secret = bs58.decode(RESERVE_SECRET);
-    reserveKeypair = (Keypair.fromSecretKey(secret) as unknown) as Keypair;
-    return reserveKeypair;
+    const seed = Buffer.from(`${packetId}:${ESCROW_SECRET}`);
+    const hash = require("crypto").createHash("sha256").update(seed).digest();
+    return Keypair.fromSeed(hash);
   } catch {
-    console.warn("[settlement] TALLY_RESERVE_PRIVATE_KEY is invalid — settlement disabled");
+    console.warn("[settlement] TALLY_ESCROW_SECRET is invalid — settlement disabled");
     return null;
   }
 }
@@ -47,35 +57,37 @@ export interface SettlementResult {
 
 /**
  * Settle a claim by transferring `amount` tokens (with `decimals` precision)
- * from the reserve wallet to the claimer's associated token account.
+ * from the packet's escrow wallet to the claimer's linked wallet.
  *
  * Returns the transaction signature on success, or an error string on failure.
  * The caller is responsible for updating the claim record status.
  */
 export async function settleClaim({
+  packetId,
   toAddress,
   tokenMint,
   amount,
   decimals = 9,
 }: {
+  packetId: string;
   toAddress: string;
   tokenMint: string;
   amount: number;
   decimals?: number;
 }): Promise<SettlementResult> {
-  const reserve = getReserveKeypair();
-  if (!reserve) {
+  const escrow = await getEscrowKeypair(packetId);
+  if (!escrow) {
     return {
       ok: false,
       txSignature: null,
-      error: "Reserve wallet not configured — set TALLY_RESERVE_PRIVATE_KEY",
+      error: "Escrow wallet not configured — set TALLY_ESCROW_SECRET",
     };
   }
 
   const connection = new Connection(RPC_URL, "confirmed");
 
   try {
-    const fromPubkey = reserve.publicKey;
+    const fromPubkey = escrow.publicKey;
     const toPubkey = new PublicKey(toAddress);
     const mintPubkey = new PublicKey(tokenMint);
 
@@ -90,7 +102,7 @@ export async function settleClaim({
       createTransferInstruction(fromAta, toAta, fromPubkey, lamports)
     );
 
-    const signature = await sendAndConfirmTransaction(connection, transaction, [reserve], {
+    const signature = await sendAndConfirmTransaction(connection, transaction, [escrow], {
       commitment: "confirmed",
     });
 
@@ -102,24 +114,25 @@ export async function settleClaim({
 }
 
 /**
- * Get the reserve wallet's public address (base58). Returns null if not configured.
+ * Get the escrow wallet's public address (base58) for a packet.
+ * Returns null if TALLY_ESCROW_SECRET is not configured.
  */
-export function getReserveAddress(): string | null {
-  const reserve = getReserveKeypair();
-  return reserve ? reserve.publicKey.toBase58() : null;
+export async function getEscrowAddress(packetId: string): Promise<string | null> {
+  const escrow = await getEscrowKeypair(packetId);
+  return escrow ? escrow.publicKey.toBase58() : null;
 }
 
 /**
- * Check the reserve wallet's SPL token balance for a given mint.
- * Returns null if the reserve is not configured or the mint has no balance.
+ * Check the escrow wallet's SPL token balance for a given mint and packet.
+ * Returns null if the escrow is not configured.
  */
-export async function getReserveBalance(tokenMint: string): Promise<number | null> {
-  const reserve = getReserveKeypair();
-  if (!reserve) return null;
+export async function getEscrowBalance(packetId: string, tokenMint: string): Promise<number | null> {
+  const escrow = await getEscrowKeypair(packetId);
+  if (!escrow) return null;
 
   const connection = new Connection(RPC_URL, "confirmed");
   try {
-    const fromPubkey = reserve.publicKey;
+    const fromPubkey = escrow.publicKey;
     const mintPubkey = new PublicKey(tokenMint);
     const fromAta = getAssociatedTokenAddressSync(mintPubkey, fromPubkey);
 

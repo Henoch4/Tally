@@ -118,6 +118,7 @@ export function migrate(): void {
       token_symbol TEXT NOT NULL,
       token_mint TEXT,
       decimals INTEGER DEFAULT 9,
+      escrow_address TEXT,
       total_amount REAL NOT NULL,
       deposited_amount REAL NOT NULL DEFAULT 0,
       total_sent REAL NOT NULL DEFAULT 0,
@@ -192,6 +193,9 @@ export function migrate(): void {
 
   // Token registry: tracks which SPL mints the reserve can pay out.
   db.exec("CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, mint TEXT NOT NULL UNIQUE, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 9, is_active INTEGER NOT NULL DEFAULT 1, reserve_balance REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
+  db.exec("CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint)");
+  // Packet escrow addresses: each packet gets its own escrow wallet for non-custodial settlement.
+  ensureColumn("packets", "escrow_address", "escrow_address TEXT");
   db.exec("CREATE TABLE IF NOT EXISTS circle_invites (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL REFERENCES circles(id) ON DELETE CASCADE, inviter_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE, code TEXT NOT NULL UNIQUE, uses_remaining INTEGER NOT NULL DEFAULT 1, max_uses INTEGER NOT NULL DEFAULT 1, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER)");
   db.exec("CREATE INDEX IF NOT EXISTS invites_circle ON circle_invites(circle_id)");
   db.exec("CREATE INDEX IF NOT EXISTS invites_code ON circle_invites(code)");
@@ -314,6 +318,7 @@ function toPacket(r: any): Packet {
     tokenSymbol: r.token_symbol,
     tokenMint: r.token_mint ?? null,
     decimals: r.decimals ?? 9,
+    escrowAddress: r.escrow_address ?? null,
     totalAmount: r.total_amount,
     depositedAmount: r.deposited_amount ?? 0,
     totalSent: r.total_sent ?? 0,
@@ -511,8 +516,8 @@ export const cmd = {
   ),
   insertPacket: db.prepare(
     `INSERT INTO packets (id, creator_id, circle_id, kind, title, token_symbol, token_mint, decimals,
-       total_amount, deposited_amount, total_sent, slots, claimed_count, rules, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       escrow_address, total_amount, deposited_amount, total_sent, slots, claimed_count, rules, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertClaim: db.prepare(
     `INSERT INTO packet_claims (id, packet_id, identity_id, amount, status, settled_amount, tx_hash, settled_at, failure_reason, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

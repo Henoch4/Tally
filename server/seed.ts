@@ -7,6 +7,8 @@ import { cmd, db, wipe } from "./db.ts";
 import { fetchPrices } from "./solana/prices.ts";
 import { EXIT_DELAY_MINUTES } from "./domain/pretrade.ts";
 import type { CallStatus, Horizon, SizeBand, Visibility } from "./domain/types.ts";
+import { createHash, randomBytes } from "node:crypto";
+import bs58 from "bs58";
 
 const NOW = Date.now();
 const H = 3_600_000;
@@ -598,6 +600,10 @@ const PACKETS = [
 ];
 
 for (const p of PACKETS) {
+  // Each packet gets its own escrow wallet for non-custodial settlement.
+  // The creator funds this wallet when creating the packet; claimers sign
+  // transfers from escrow to their own wallet.
+  const escrow = bs58.encode(randomBytes(32));
   cmd.insertPacket.run(
     id("pkt"),
     pid(p.creator),
@@ -607,8 +613,9 @@ for (const p of PACKETS) {
     p.token,
     p.mint, // token_mint — real mints for SOL/JUP packets; others null (settlement disabled)
     9, // decimals
+    escrow, // escrow_address — non-custodial escrow wallet
     p.total,
-    p.total, // deposited_amount — seed pre-funds the reserve for each packet
+    p.total, // deposited_amount — seed pre-funds the escrow for each packet
     0, // total_sent
     p.slots,
     0,
