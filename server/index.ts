@@ -496,7 +496,7 @@ app.get("/api/circles", (c) => {
 
 /* --------------------------------- circles -------------------------------- */
 
-app.post("/api/circles/:slug/join", (c) => {
+app.post("/api/circles/:slug/join", rateLimit("general"), async (c) => {
   const me = requireIdentity(c);
   if (!isIdentity(me)) return me;
   const circle = q.circleBySlug(c.req.param("slug"));
@@ -505,16 +505,49 @@ app.post("/api/circles/:slug/join", (c) => {
   if (q.members(circle.id).some((m) => m.identityId === me.id)) {
     return c.json({ joined: true, note: "You are already a member." });
   }
+
+  const body = await c.req.json().catch(() => ({}));
+  const inviteCode = String(body.inviteCode ?? "");
+
+  // Invite-code path: anyone with a valid code can join any circle.
+  if (inviteCode) {
+    const invite = q.circleInviteByCode(inviteCode);
+    if (!invite) return c.json({ error: "invalid invite code" }, 400);
+    if (invite.circleId !== circle.id) return c.json({ error: "invite is for a different circle" }, 400);
+    if (invite.expiresAt < Date.now()) return c.json({ error: "invite code has expired" }, 400);
+    if (invite.usesRemaining <= 0) return c.json({ error: "invite code is fully used" }, 400);
+
+    const joined = db.transaction(() => {
+      const fresh = q.circleInviteByCode(inviteCode);
+      if (!fresh || fresh.usesRemaining <= 0) return "used up" as const;
+      if (q.members(circle.id).some((m) => m.identityId === me.id)) return "already" as const;
+      if (q.members(circle.id).length >= circle.memberCap) return "full" as const;
+      cmd.insertMember.run(circle.id, me.id, "member", Date.now());
+      cmd.useCircleInvite.run(Date.now(), fresh.id);
+      return "joined" as const;
+    })();
+
+    if (joined === "used up") return c.json({ error: "invite code is fully used" }, 400);
+    if (joined === "already") return c.json({ joined: true, note: "You are already a member." });
+    if (joined === "full") return c.json({ joined: false, note: "This circle is full." });
+    return c.json({ joined: true, note: null });
+  }
+
+  // No invite code provided: enforce visibility rules.
+  if (circle.visibility === "private") {
+    return c.json({ joined: false, note: "This circle is private — you need an invite code to join." });
+  }
   if (circle.visibility === "request") {
-    return c.json({ joined: false, note: "This circle is by request — join requests are not wired up in this MVP." });
+    // Create a join request (existing behavior).
+    const existing = db
+      .query("SELECT * FROM circle_join_requests WHERE circle_id = ? AND identity_id = ? AND status = 'pending'")
+      .get(circle.id, me.id);
+    if (existing) return c.json({ joined: false, note: "You already have a pending request." });
+    cmd.insertCircleJoinRequest.run(rid("jreq"), circle.id, me.id, Date.now());
+    return c.json({ joined: false, note: "Join request sent — an owner or moderator will review it." });
   }
-  if (circle.paid) {
-    // Paid checkout needs a payment rail this MVP does not have. Say so rather
-    // than pretending the subscription succeeded.
-    return c.json({ joined: false, note: `Paid circles need checkout — not wired up in this MVP. $${circle.priceUsd}/mo.` });
-  }
-  // Cap check and insert in one transaction: two simultaneous joins must not
-  // both see the last free seat.
+
+  // Public circle: join directly.
   const joined = db.transaction(() => {
     const members = q.members(circle.id);
     if (members.some((m) => m.identityId === me.id)) return "already" as const;
@@ -525,6 +558,117 @@ app.post("/api/circles/:slug/join", (c) => {
 
   if (joined === "full") return c.json({ joined: false, note: "This circle is full." });
   return c.json({ joined: true, note: joined === "already" ? "You are already a member." : null });
+});
+
+app.post("/api/circles/:slug/invite", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+  // Only members can create invites.
+  if (!q.members(circle.id).some((m) => m.identityId === me.id)) {
+    return c.json({ error: "not a member" }, 403);
+  }
+  const body = await c.req.json().catch(() => ({}));
+  const maxUses = Number(body.maxUses ?? 1);
+  const expiresInH = Number(body.expiresInH ?? 72);
+  const id = rid("inv");
+  const code = `${circle.slug.slice(0, 4).toUpperCase()}${rid("inv").slice(-6)}`.toUpperCase();
+  cmd.insertCircleInvite.run(
+    id,
+    circle.id,
+    me.id,
+    code,
+    maxUses,
+    maxUses,
+    Date.now() + expiresInH * 3_600_000,
+    Date.now(),
+  );
+  return c.json({ id, code, maxUses, expiresAt: Date.now() + expiresInH * 3_600_000 });
+});
+
+app.get("/api/circles/:slug/invites", rateLimit("general"), (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+  if (!q.members(circle.id).some((m) => m.identityId === me.id)) {
+    return c.json({ error: "not a member" }, 403);
+  }
+  const invites = q.circleInvites(circle.id).map((inv) => ({
+    id: inv.id,
+    code: inv.code,
+    usesRemaining: inv.usesRemaining,
+    maxUses: inv.maxUses,
+    expiresAt: inv.expiresAt,
+    createdAt: inv.createdAt,
+    usedAt: inv.usedAt,
+    inviterId: inv.inviterId,
+  }));
+  return c.json({ items: invites });
+});
+
+app.get("/api/circles/:slug/requests", rateLimit("general"), (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+  if (!q.members(circle.id).some((m) => m.identityId === me.id && (m.role === "owner" || m.role === "mod"))) {
+    return c.json({ error: "not a mod or owner" }, 403);
+  }
+  const identities = new Map(q.identities().map((i) => [i.id, i]));
+  const requests = q.joinRequests(circle.id).map((r) => ({
+    id: r.id,
+    identityId: r.identityId,
+    handle: identities.get(r.identityId)?.handle ?? "unknown",
+    status: r.status,
+    createdAt: r.createdAt,
+    resolvedAt: r.resolvedAt,
+  }));
+  return c.json({ items: requests });
+});
+
+app.post("/api/circles/:slug/requests/:identityId/approve", rateLimit("general"), (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+  if (!q.members(circle.id).some((m) => m.identityId === me.id && (m.role === "owner" || m.role === "mod"))) {
+    return c.json({ error: "not a mod or owner" }, 403);
+  }
+  const targetId = c.req.param("identityId");
+  const result = db.transaction(() => {
+    const req = (db
+      .query("SELECT * FROM circle_join_requests WHERE circle_id = ? AND identity_id = ? AND status = 'pending'")
+      .get(circle.id, targetId) as any) || null;
+    if (!req) return "not found" as const;
+    if (q.members(circle.id).some((m) => m.identityId === targetId)) return "already member" as const;
+    if (q.members(circle.id).length >= circle.memberCap) return "full" as const;
+    cmd.insertMember.run(circle.id, targetId, "member", Date.now());
+    cmd.updateCircleJoinRequest.run("approved", Date.now(), me.id, req.id);
+    return "approved" as const;
+  })();
+  if (result === "not found") return c.json({ error: "request not found" }, 404);
+  if (result === "already member") return c.json({ error: "already a member" }, 400);
+  if (result === "full") return c.json({ error: "circle is full" }, 400);
+  return c.json({ joined: true });
+});
+
+app.post("/api/circles/:slug/requests/:identityId/reject", rateLimit("general"), (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+  if (!q.members(circle.id).some((m) => m.identityId === me.id && (m.role === "owner" || m.role === "mod"))) {
+    return c.json({ error: "not a mod or owner" }, 403);
+  }
+  const targetId = c.req.param("identityId");
+  const result = db
+    .query(
+      "UPDATE circle_join_requests SET status = 'rejected', resolved_at = ?, resolved_by = ? WHERE circle_id = ? AND identity_id = ? AND status = 'pending'",
+    )
+    .run(Date.now(), me.id, circle.id, targetId);
+  return c.json({ rejected: true });
 });
 
 app.get("/api/circles/:slug", (c) => {

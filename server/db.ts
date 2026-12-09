@@ -5,6 +5,8 @@ import type {
   Call,
   CallUpdate,
   Circle,
+  CircleInvite,
+  CircleJoinRequest,
   CircleMember,
   Follow,
   Identity,
@@ -190,6 +192,13 @@ export function migrate(): void {
 
   // Token registry: tracks which SPL mints the reserve can pay out.
   db.exec("CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, mint TEXT NOT NULL UNIQUE, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 9, is_active INTEGER NOT NULL DEFAULT 1, reserve_balance REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
+  db.exec("CREATE TABLE IF NOT EXISTS circle_invites (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL REFERENCES circles(id) ON DELETE CASCADE, inviter_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE, code TEXT NOT NULL UNIQUE, uses_remaining INTEGER NOT NULL DEFAULT 1, max_uses INTEGER NOT NULL DEFAULT 1, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER)");
+  db.exec("CREATE INDEX IF NOT EXISTS invites_circle ON circle_invites(circle_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS invites_code ON circle_invites(code)");
+  db.exec("CREATE TABLE IF NOT EXISTS circle_join_requests (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL REFERENCES circles(id) ON DELETE CASCADE, identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, resolved_at INTEGER, resolved_by TEXT REFERENCES identities(id))");
+  db.exec("CREATE INDEX IF NOT EXISTS join_requests_circle ON circle_join_requests(circle_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS join_requests_identity ON circle_join_requests(identity_id)");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS join_requests_unique ON circle_join_requests(circle_id, identity_id) WHERE status = 'pending'");
   db.exec("CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint)");
 }
 
@@ -344,6 +353,32 @@ function toToken(r: any): Token {
   };
 }
 
+function toCircleInvite(r: any): CircleInvite {
+  return {
+    id: r.id,
+    circleId: r.circle_id,
+    inviterId: r.inviter_id,
+    code: r.code,
+    usesRemaining: r.uses_remaining,
+    maxUses: r.max_uses,
+    expiresAt: r.expires_at,
+    createdAt: r.created_at,
+    usedAt: r.used_at,
+  };
+}
+
+function toCircleJoinRequest(r: any): CircleJoinRequest {
+  return {
+    id: r.id,
+    circleId: r.circle_id,
+    identityId: r.identity_id,
+    status: r.status as "pending" | "approved" | "rejected",
+    createdAt: r.created_at,
+    resolvedAt: r.resolved_at,
+    resolvedBy: r.resolved_by,
+  };
+}
+
 /* ------------------------------ queries ------------------------------ */
 
 export const q = {
@@ -426,6 +461,26 @@ export const q = {
     const r = db.query("SELECT * FROM tokens WHERE mint = ? AND is_active = 1").get(mint);
     return r ? toToken(r) : null;
   },
+
+  circleInvites: (circleId: string): CircleInvite[] =>
+    db
+      .query("SELECT * FROM circle_invites WHERE circle_id = ? ORDER BY created_at DESC")
+      .all(circleId)
+      .map(toCircleInvite),
+  circleInviteByCode: (code: string): CircleInvite | null => {
+    const r = db.query("SELECT * FROM circle_invites WHERE code = ?").get(code);
+    return r ? toCircleInvite(r) : null;
+  },
+  joinRequests: (circleId: string): CircleJoinRequest[] =>
+    db
+      .query("SELECT * FROM circle_join_requests WHERE circle_id = ? ORDER BY created_at DESC")
+      .all(circleId)
+      .map(toCircleJoinRequest),
+  joinRequestsByIdentity: (identityId: string): CircleJoinRequest[] =>
+    db
+      .query("SELECT * FROM circle_join_requests WHERE identity_id = ? ORDER BY created_at DESC")
+      .all(identityId)
+      .map(toCircleJoinRequest),
 };
 
 export const cmd = {
@@ -470,6 +525,20 @@ export const cmd = {
     `UPDATE tokens SET symbol = ?, decimals = ?, is_active = ?, reserve_balance = ?, updated_at = ? WHERE id = ?`
   ),
   deleteToken: db.prepare(`DELETE FROM tokens WHERE id = ?`),
+  insertCircleInvite: db.prepare(
+    `INSERT INTO circle_invites (id, circle_id, inviter_id, code, uses_remaining, max_uses, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ),
+  useCircleInvite: db.prepare(
+    `UPDATE circle_invites SET uses_remaining = uses_remaining - 1, used_at = ? WHERE id = ? AND uses_remaining > 0`
+  ),
+  insertCircleJoinRequest: db.prepare(
+    `INSERT INTO circle_join_requests (id, circle_id, identity_id, status, created_at)
+     VALUES (?, ?, ?, 'pending', ?)`,
+  ),
+  updateCircleJoinRequest: db.prepare(
+    `UPDATE circle_join_requests SET status = ?, resolved_at = ?, resolved_by = ? WHERE id = ? AND status = 'pending'`
+  ),
   insertFollow: db.prepare(
     `INSERT OR REPLACE INTO follows (follower_id, followee_id, mirror_alerts, created_at) VALUES (?, ?, ?, ?)`,
   ),
@@ -497,7 +566,9 @@ export function wipe(): void {
     DELETE FROM wallets;
     DELETE FROM identities;
     DELETE FROM tokens;
+    DELETE FROM circle_invites;
+    DELETE FROM circle_join_requests;
   `);
 }
 
-export { toCall, toIdentity, toCircle, toPacket };
+export { toCall, toIdentity, toCircle, toCircleInvite, toCircleJoinRequest, toPacket };

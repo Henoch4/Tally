@@ -153,6 +153,28 @@ export interface Token {
   updatedAt: number;
 }
 
+export interface CircleInvite {
+  id: string;
+  circleId: string;
+  inviterId: string;
+  code: string;
+  usesRemaining: number;
+  maxUses: number;
+  expiresAt: number;
+  createdAt: number;
+  usedAt: number | null;
+}
+
+export interface CircleJoinRequest {
+  id: string;
+  circleId: string;
+  identityId: string;
+  status: "pending" | "approved" | "rejected";
+  createdAt: number;
+  resolvedAt: number | null;
+  resolvedBy: string | null;
+}
+
 export interface Follow {
   followerId: string;
   followeeId: string;
