@@ -179,6 +179,7 @@ export function migrate(): void {
   // `CREATE TABLE IF NOT EXISTS` is not a migration: an existing database keeps
   // its old columns forever. Add columns explicitly so a stale tally.db still
   // works after a schema change.
+  ensureColumn("identities", "avatar_url", "avatar_url TEXT");
   ensureColumn("wallet_nonces", "identity_id", "identity_id TEXT");
   ensureColumn("packets", "token_mint", "token_mint TEXT");
   ensureColumn("packets", "decimals", "decimals INTEGER DEFAULT 9");
@@ -239,6 +240,7 @@ function toIdentity(r: any): Identity {
     createdAt: r.created_at,
     verified: bool(r.verified),
     socialHandle: r.social_handle ?? null,
+    avatarUrl: r.avatar_url ?? null,
   };
 }
 

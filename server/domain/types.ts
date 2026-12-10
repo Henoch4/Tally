@@ -20,6 +20,9 @@ export interface Identity {
   verified: boolean;
   /** Optional: link out to the social account that claims this identity. */
   socialHandle: string | null;
+  /** Custom profile image URL; null falls back to a generated avatar from the
+   *  handle. Served from this app when uploaded; any https URL also works. */
+  avatarUrl?: string | null;
 }
 
 export interface LinkedWallet {

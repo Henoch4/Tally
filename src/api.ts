@@ -77,7 +77,7 @@ export interface Record {
 
 export interface CallView {
   call: Call;
-  author: { id: string; handle: string; displayName: string; verified: boolean };
+  author: { id: string; handle: string; displayName: string; verified: boolean; avatarUrl?: string | null };
   authorRecord: Record;
   circle: { id: string; slug: string; name: string } | null;
   pretrade: PreTrade;
@@ -163,6 +163,7 @@ export interface Profile {
   createdAt: number;
   verified: boolean;
   socialHandle: string | null;
+  avatarUrl?: string | null;
   followers: number;
   record: Record;
   wallets: { address: string; masked: boolean; verified: boolean; isPrimary: boolean; outflowFlagged: boolean }[];
@@ -209,6 +210,18 @@ export const api = {
   bootstrap: () => jsonFetch<Bootstrap>("/api/bootstrap"),
   authMe: () => jsonFetch<{ authenticated: boolean; identity?: { id: string; handle: string; displayName: string } }>("/api/auth/me"),
   authLogout: () => jsonFetch<{ loggedOut: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  updateProfile: (fields: { displayName?: string; bio?: string; socialHandle?: string | null }) =>
+    jsonFetch<{ profile: Profile | null }>("/api/profile", { method: "PATCH", body: JSON.stringify(fields) }),
+
+  setAvatar: (imageBase64: string) =>
+    jsonFetch<{ avatarUrl: string; profile: Profile | null }>("/api/profile/avatar", {
+      method: "POST",
+      body: JSON.stringify({ imageBase64 }),
+    }),
+
+  removeAvatar: () =>
+    jsonFetch<{ avatarUrl: null; profile: Profile | null }>("/api/profile/avatar", { method: "DELETE" }),
   walletNonce: (address: string) =>
     jsonFetch<{ nonce: string; message: string }>("/api/wallets/nonce", {
       method: "POST",

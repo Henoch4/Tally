@@ -43,7 +43,7 @@ export default function CallDetail() {
             {call.tokenSymbol} to {targetStr}
           </h1>
           <Link to={`/u/${author.handle}`} className="mu" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Avatar handle={author.handle} size={20} /> @{author.handle} · {timeAgo(call.entryAt)}
+            <Avatar handle={author.handle} src={author.avatarUrl ?? null} size={20} /> @{author.handle} · {timeAgo(call.entryAt)}
           </Link>
         </div>
       </div>

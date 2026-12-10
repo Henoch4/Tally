@@ -27,7 +27,7 @@ export default function CallCard({
       aria-label={`Open ${call.tokenSymbol} call by @${author.handle}`}
     >
       <div className="ph">
-        <Avatar handle={author.handle} size={40} />
+        <Avatar handle={author.handle} src={author.avatarUrl ?? null} size={40} />
         <div>
           <b>@{author.handle}</b> <span className="mu">posted a call</span>
         </div>
@@ -63,7 +63,7 @@ export default function CallCard({
       {circle && (
         <div className="ft">
           <span className="stack">
-            <Avatar handle={author.handle} size={22} />
+            <Avatar handle={author.handle} src={author.avatarUrl ?? null} size={22} />
             <Avatar handle="ngozi" size={22} />
             <Avatar handle="tobi" size={22} />
           </span>

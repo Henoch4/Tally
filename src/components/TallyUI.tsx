@@ -53,9 +53,28 @@ export function TallyLogo({ size = 36, raw = false }: { size?: number; raw?: boo
   );
 }
 
-export function Avatar({ handle, size = 40 }: { handle: string; size?: number }) {
+export function Avatar({
+  handle,
+  size = 40,
+  src,
+}: {
+  handle: string;
+  size?: number;
+  src?: string | null;
+}) {
   const clean = handle.replace(/^@/, "") || "a";
   const [c1, c2] = HANDLE_PALETTE[hashStr(clean) % HANDLE_PALETTE.length]!;
+  const [imgFailed, setImgFailed] = useState(false);
+  const [lastSrc, setLastSrc] = useState<string | null>(null);
+
+  if ((src ?? null) !== lastSrc) {
+    setLastSrc(src ?? null);
+    if (imgFailed) setImgFailed(false);
+  }
+
+  const showImage = !!src && !imgFailed;
+  const letter = (clean[0] ?? "A").toUpperCase();
+
   return (
     <span
       className="av"
@@ -63,10 +82,25 @@ export function Avatar({ handle, size = 40 }: { handle: string; size?: number })
         width: size,
         height: size,
         fontSize: size * 0.42,
-        background: `linear-gradient(135deg,${c1},${c2})`,
+        background: showImage ? "transparent" : `linear-gradient(135deg,${c1},${c2})`,
+        overflow: "hidden",
       }}
     >
-      {(clean[0] ?? "A").toUpperCase()}
+      {showImage ? (
+        <img
+          src={src!}
+          alt=""
+          aria-hidden="true"
+          width={size}
+          height={size}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+        />
+      ) : (
+        letter
+      )}
     </span>
   );
 }

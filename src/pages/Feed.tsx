@@ -144,7 +144,7 @@ export default function Feed() {
         {spotlight.map(({ item, pl }) => (
           <Link key={item.call.id} className="sp pr" to={`/u/${item.author.handle}`}>
             <div className="u">
-              <Avatar handle={item.author.handle} size={28} />@{item.author.handle}
+              <Avatar handle={item.author.handle} src={item.author.avatarUrl ?? null} size={28} />@{item.author.handle}
             </div>
             <div className="v" style={{ color: pl >= 0 ? "var(--color-gn)" : "var(--color-rd)" }}>
               <TokenBadge symbol={item.call.tokenSymbol} mint={item.call.tokenMint} size={34} />

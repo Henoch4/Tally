@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { serveStatic } from "hono/bun";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { cmd, db, q } from "./db.ts";
 import { evaluateCall, validateCallInput } from "./domain/calls.ts";
 import { computeTrackRecord, type TrackRecord } from "./domain/trackRecord.ts";
@@ -206,6 +208,7 @@ function anonIdentity(): Identity {
     createdAt: 0,
     verified: false,
     socialHandle: null,
+    avatarUrl: null,
   };
 }
 
@@ -237,6 +240,7 @@ function publicIdentity(identity: Identity, viewerId: string, records = recordCa
     createdAt: identity.createdAt,
     verified: identity.verified,
     socialHandle: identity.socialHandle,
+    avatarUrl: identity.avatarUrl ?? null,
     followers: q.followersCount(identity.id),
     record,
     wallets: wallets.map((w) => ({
@@ -274,6 +278,7 @@ function callView(call: Call, viewer: Identity, records = recordCache(), now = D
       handle: author.handle,
       displayName: author.displayName,
       verified: author.verified,
+      avatarUrl: author.avatarUrl ?? null,
     },
     authorRecord: records(author.id),
     circle: circle ? { id: circle.id, slug: circle.slug, name: circle.name } : null,
@@ -1113,6 +1118,125 @@ app.get("/api/profiles/:handle", (c) => {
   });
 });
 
+/* ---------------------------- profile setup ------------------------------- */
+
+const DATA_ROOT = join(import.meta.dir, "..", "data");
+const AVATAR_DIR = join(DATA_ROOT, "uploads", "avatars");
+const AVATAR_MAX_BYTES = 512 * 1024; // 512 KB after client downscale
+const AVATAR_URL_PREFIX = "/uploads/avatars/";
+const AVATAR_MIME_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+
+function removeStoredAvatar(url: string | null | undefined): void {
+  if (!url || !url.startsWith(AVATAR_URL_PREFIX)) return;
+  const name = url.slice(AVATAR_URL_PREFIX.length);
+  if (!/^[a-zA-Z0-9._-]+$/.test(name)) return;
+  try {
+    rmSync(join(AVATAR_DIR, name), { force: true });
+  } catch {
+    /* orphaned file, not worth failing the request */
+  }
+}
+
+function currentAvatarUrl(identityId: string): string | null {
+  return q.identity(identityId)?.avatarUrl ?? null;
+}
+
+function imageMagicOk(ext: string, buf: Buffer): boolean {
+  if (ext === "png")
+    return buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  if (ext === "jpg") return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (ext === "webp")
+    return buf.length > 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP";
+  return false;
+}
+
+app.patch("/api/profile", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const body = await c.req.json().catch(() => ({}));
+
+  const sets: string[] = [];
+  const params: (string | null)[] = [];
+
+  if (body.displayName !== undefined) {
+    const value = String(body.displayName ?? "").trim().slice(0, 80);
+    if (!value) return c.json({ error: "display name cannot be empty" }, 400);
+    sets.push("display_name = ?");
+    params.push(value);
+  }
+  if (body.bio !== undefined) {
+    sets.push("bio = ?");
+    params.push(String(body.bio ?? "").trim().slice(0, 500));
+  }
+  if (body.socialHandle !== undefined) {
+    let value: string | null = body.socialHandle == null ? null : String(body.socialHandle).trim();
+    if (value === "") value = null;
+    if (value && value.length > 120) value = value.slice(0, 120);
+    sets.push("social_handle = ?");
+    params.push(value);
+  }
+
+  if (sets.length === 0) return c.json({ error: "nothing to update" }, 400);
+  params.push(me.id);
+  db.prepare(`UPDATE identities SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+
+  const updated = q.identity(me.id);
+  return c.json({ profile: updated ? publicIdentity(updated, me.id) : null });
+});
+
+app.post("/api/profile/avatar", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const body = await c.req.json().catch(() => ({}));
+
+  const dataUrl = String(body.imageBase64 ?? body.image ?? "").trim();
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([a-zA-Z0-9+/=\s]+)$/i.exec(dataUrl);
+  if (!match) {
+    return c.json({ error: "unsupported image — upload PNG, JPEG or WebP as a base64 data URL" }, 400);
+  }
+  const mime = match[1]!.toLowerCase();
+  const ext = AVATAR_MIME_EXT[mime];
+  if (!ext) return c.json({ error: "unsupported image type" }, 400);
+
+  const base64 = match[2]!.replace(/\s/g, "");
+  if (!/^[a-zA-Z0-9+/=]+$/.test(base64)) return c.json({ error: "malformed base64" }, 400);
+
+  let buf: Buffer;
+  try {
+    buf = Buffer.from(base64, "base64");
+  } catch {
+    return c.json({ error: "malformed base64" }, 400);
+  }
+  if (buf.length === 0) return c.json({ error: "empty image" }, 400);
+  if (buf.length > AVATAR_MAX_BYTES) return c.json({ error: "image too large (512 KB max)" }, 413);
+  if (!imageMagicOk(ext, buf)) return c.json({ error: "file contents are not a valid image" }, 400);
+
+  const name = `${me.id}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+  mkdirSync(AVATAR_DIR, { recursive: true });
+  const previous = currentAvatarUrl(me.id);
+  writeFileSync(join(AVATAR_DIR, name), buf);
+  const url = `${AVATAR_URL_PREFIX}${name}`;
+  db.prepare("UPDATE identities SET avatar_url = ? WHERE id = ?").run(url, me.id);
+  removeStoredAvatar(previous);
+
+  const updated = q.identity(me.id);
+  return c.json({ avatarUrl: url, profile: updated ? publicIdentity(updated, me.id) : null });
+});
+
+app.delete("/api/profile/avatar", rateLimit("general"), (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const previous = currentAvatarUrl(me.id);
+  db.prepare("UPDATE identities SET avatar_url = ? WHERE id = ?").run(null, me.id);
+  removeStoredAvatar(previous);
+  const updated = q.identity(me.id);
+  return c.json({ avatarUrl: null, profile: updated ? publicIdentity(updated, me.id) : null });
+});
+
 app.post("/api/follow", async (c) => {
   const me = requireIdentity(c);
   if (!isIdentity(me)) return me;
@@ -1275,6 +1399,7 @@ app.post("/api/wallets/link", async (c) => {
       createdAt: now,
       verified: false,
       socialHandle: null,
+      avatarUrl: null,
     };
   }
 
@@ -1475,6 +1600,9 @@ app.post("/api/auth/logout", (c) => {
 });
 
 // Production: serve the built SPA. In dev, Vite serves it on :5173.
+// User-uploaded profile images (served from ./data/uploads; SPA fallback must
+// not swallow them).
+app.use("/uploads/*", serveStatic({ root: DATA_ROOT }));
 app.use("/*", serveStatic({ root: "./dist" }));
 app.get("*", serveStatic({ path: "./dist/index.html" }));
 
