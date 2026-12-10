@@ -9,6 +9,7 @@ import Packets from "./pages/Packets.tsx";
 import NewCall from "./pages/NewCall.tsx";
 import ProfilePage from "./pages/Profile.tsx";
 import { Spinner } from "./components/ui.tsx";
+import { useTelegram } from "./hooks/useTelegram";
 
 interface AppCtx {
   me: Profile | null;
@@ -65,6 +66,7 @@ export default function App() {
   const { data: boot, loading, error, reload } = useAsync<Bootstrap>(() => api.bootstrap(), []);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const { twa, initData, user: tgUser, isTelegram } = useTelegram();
   const location = useLocation();
 
   // Route changes start at the top; carrying scroll position across pages makes
@@ -282,7 +284,11 @@ export default function App() {
         <div className="relative z-10 mx-auto flex w-full max-w-[1220px]">
           <aside className="sticky top-0 hidden h-screen w-[216px] shrink-0 flex-col border-r border-line px-4 py-5 md:flex">
             <Wordmark />
-
+            {isTelegram && (
+              <div className="mt-4 flex items-center gap-2 rounded-lg border border-accent/40 bg-accent/[0.10] px-3 py-2">
+                <span className="text-[11px] font-medium text-accent">Telegram</span>
+              </div>
+            )}
             <Link
               to="/new"
               className="mt-6 block rounded-lg bg-accent px-2.5 py-2 text-center text-[12.5px] font-medium text-black transition-colors hover:bg-accent/90 focus-ring"
