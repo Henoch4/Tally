@@ -198,6 +198,12 @@ export default function App() {
     return (
       <Ctx.Provider value={ctxValue}>
         <div className="grain min-h-screen bg-bg">
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-[12px] focus:font-medium focus:text-black"
+        >
+          Skip to content
+        </a>
           <div className="mx-auto max-w-[1220px] px-4">
             <aside className="sticky top-0 hidden h-screen w-[216px] shrink-0 flex-col border-r border-line px-4 py-5 md:flex">
               <Wordmark />
@@ -207,7 +213,7 @@ export default function App() {
               </p>
             </aside>
 
-            <main className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 md:px-8 md:pb-16 md:pt-6">
+            <main id="main" className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 md:px-8 md:pb-16 md:pt-6">
               <div className="max-w-md mx-auto py-20">
                 <Wordmark />
                 <h1 className="mt-6 text-[22px] font-semibold tracking-[-0.015em] text-ink">
@@ -281,6 +287,12 @@ export default function App() {
   return (
     <Ctx.Provider value={ctxValue}>
       <div className="grain min-h-screen bg-bg">
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-[12px] focus:font-medium focus:text-black"
+        >
+          Skip to content
+        </a>
         <div className="relative z-10 mx-auto flex w-full max-w-[1220px]">
           <aside className="sticky top-0 hidden h-screen w-[216px] shrink-0 flex-col border-r border-line px-4 py-5 md:flex">
             <Wordmark />
@@ -371,7 +383,7 @@ export default function App() {
             </div>
           </aside>
 
-          <main className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 md:px-8 md:pb-16 md:pt-6">
+          <main id="main" className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 md:px-8 md:pb-16 md:pt-6">
             <div className="mb-5 flex items-center justify-between md:hidden">
               <Wordmark />
               <button onClick={logout} className="text-[10px] text-danger hover:text-danger/80">

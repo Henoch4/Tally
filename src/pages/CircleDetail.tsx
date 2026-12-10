@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, pct, useAsync } from "../api.ts";
 import CallCard from "../components/CallCard.tsx";
@@ -14,6 +14,46 @@ export default function CircleDetail() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutSignature, setCheckoutSignature] = useState("");
   const [walletAddress, setWalletAddress] = useState("");
+  const checkoutDialogRef = useRef<HTMLDivElement | null>(null);
+
+  // Checkout dialog: trap focus, close on Escape, restore focus on unmount.
+  useEffect(() => {
+    if (!checkoutOpen) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const dialog = checkoutDialogRef.current;
+    const focusable = () =>
+      dialog
+        ? Array.from(
+            dialog.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+          )
+        : [];
+    focusable()[0]?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCheckoutOpen(false);
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = focusable();
+      if (items.length === 0) return;
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previouslyFocused?.focus?.();
+    };
+  }, [checkoutOpen]);
 
   if (loading) return <Spinner label="Loading circle" />;
   if (error || !data) {
@@ -202,7 +242,13 @@ export default function CircleDetail() {
       {checkoutOpen && circle.paid && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setCheckoutOpen(false)} />
-          <div className="relative w-full max-w-md p-6 rounded-xl bg-surface border border-line">
+          <div
+            ref={checkoutDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Join ${circle.name}`}
+            className="relative w-full max-w-md p-6 rounded-xl bg-surface border border-line mx-4"
+          >
             <div className="flex items-start justify-between mb-6">
               <h2 className="text-[16px] font-semibold text-ink">Join {circle.name}</h2>
               <button
@@ -227,10 +273,11 @@ export default function CircleDetail() {
                 <p className="text-[11px] text-danger">{checkoutError}</p>
               )}
               <div className="space-y-2">
-                <label className="block text-[11px] font-medium text-ink mb-1.5">
+                <label htmlFor="checkout-wallet-address" className="block text-[11px] font-medium text-ink mb-1.5">
                   Wallet address
                 </label>
                 <input
+                  id="checkout-wallet-address"
                   type="text"
                   value={walletAddress}
                   onChange={(e) => setWalletAddress(e.target.value)}
@@ -239,10 +286,11 @@ export default function CircleDetail() {
                 />
               </div>
               <div className="space-y-2">
-                <label className="block text-[11px] font-medium text-ink mb-1.5">
+                <label htmlFor="checkout-signature" className="block text-[11px] font-medium text-ink mb-1.5">
                   Signature
                 </label>
                 <input
+                  id="checkout-signature"
                   type="text"
                   value={checkoutSignature}
                   onChange={(e) => setCheckoutSignature(e.target.value)}
