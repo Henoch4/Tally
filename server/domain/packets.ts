@@ -75,7 +75,11 @@ export function canClaimPacket(
     return { ok: false, reason: "Packet is empty — all slots claimed.", amount: 0 };
   }
 
-  const mine = existingClaims.filter((c) => c.packetId === packet.id && c.identityId === identity.id);
+  // Failed settlements release their reservation: they neither consume a
+  // per-user claim nor pool funds, so the user may retry.
+  const mine = existingClaims.filter(
+    (c) => c.packetId === packet.id && c.identityId === identity.id && c.status !== "failed",
+  );
   const maxPerUser = packet.rules.maxClaimsPerUser ?? DEFAULT_MAX_CLAIMS_PER_USER;
   if (mine.length >= maxPerUser) {
     return { ok: false, reason: "You have already claimed from this packet.", amount: 0 };

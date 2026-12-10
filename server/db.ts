@@ -192,6 +192,10 @@ export function migrate(): void {
   ensureColumn("packet_claims", "request_id", "request_id TEXT");
   // Idempotency index: only valid now that request_id column exists.
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS claims_request_id ON packet_claims(request_id) WHERE request_id IS NOT NULL");
+  // Failed claims release their reservation, so the one-per-person index must
+  // ignore them — otherwise a failed settlement permanently blocks retry.
+  db.exec("DROP INDEX IF EXISTS claims_one_per_person");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS claims_one_per_person ON packet_claims(packet_id, identity_id) WHERE status != 'failed'");
 
   // Token registry: tracks which SPL mints the reserve can pay out.
   db.exec("CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, mint TEXT NOT NULL UNIQUE, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 9, is_active INTEGER NOT NULL DEFAULT 1, reserve_balance REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
@@ -606,10 +610,13 @@ export const cmd = {
   ),
   deleteFollow: db.prepare(`DELETE FROM follows WHERE follower_id = ? AND followee_id = ?`),
   claimSlot: db.prepare(`UPDATE packets SET claimed_count = claimed_count + 1 WHERE id = ? AND claimed_count < slots`),
+  releaseClaimSlot: db.prepare(`UPDATE packets SET claimed_count = MAX(claimed_count - 1, 0) WHERE id = ?`),
   settleClaim: db.prepare(
     `UPDATE packet_claims SET status = ?, settled_amount = ?, tx_hash = ?, settled_at = ?, failure_reason = ? WHERE id = ?`
   ),
-  updatePacketSent: db.prepare(`UPDATE packets SET total_sent = total_sent + ? WHERE id = ?`),
+  updatePacketSent: db.prepare(
+    `UPDATE packets SET total_sent = total_sent + ? WHERE id = ? AND total_sent + ? <= total_amount`
+  ),
   setCallPrice: db.prepare(`UPDATE calls SET current_price_usd = ? WHERE id = ?`),
   resolveCall: db.prepare(
     `UPDATE calls SET status = ?, exit_price_usd = ?, closed_at = ?, current_price_usd = ? WHERE id = ?`,

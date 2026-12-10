@@ -871,8 +871,10 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
       // Idempotency: if this request_id was already processed, return the cached result.
       if (requestId) {
         const existing = db
-          .query("SELECT id, status, amount, tx_hash FROM packet_claims WHERE request_id = ?")
-          .get(requestId) as { id: string; status: string; amount: number; tx_hash: string | null } | undefined;
+          .query(
+            "SELECT id, status, amount, tx_hash FROM packet_claims WHERE request_id = ? AND identity_id = ? AND packet_id = ?",
+          )
+          .get(requestId, me.id, packet.id) as { id: string; status: string; amount: number; tx_hash: string | null } | undefined;
         if (existing) {
           return {
             ok: true as const,
@@ -891,8 +893,10 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
 
       // The drawn amount is not the payout: the pool's remaining balance is the
       // ceiling, so a random split can never award more than was deposited.
+      // Pending claims hold a reservation; failed claims release theirs.
       const awarded = q
         .claims(fresh.id)
+        .filter((claim) => claim.status !== "failed")
         .reduce((sum, claim) => sum + claim.amount, 0);
       const remaining = remainingPacketAmount(fresh, awarded);
       if (remaining <= 0) {
@@ -917,8 +921,10 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
         requestId,
         Date.now()
       );
-      // NOTE: claimSlot is NOT incremented here. It only runs after settlement
-      // succeeds, so a failed transfer never consumes a slot.
+      // Reserve the slot atomically inside the same transaction. Failure
+      // paths below release it via releaseClaimSlot.
+      const reserved = cmd.claimSlot.run(fresh.id);
+      if (!reserved.changes) throw new Error("PACKET_FULL");
       return { ok: true as const, amount, claimId };
     })();
 
@@ -940,6 +946,8 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
     if (packet.tokenMint) {
       const escrowBal = await getEscrowBalance(packet.id, packet.tokenMint);
       if (escrowBal == null || escrowBal < packet.totalAmount - packet.totalSent) {
+        cmd.settleClaim.run("failed", result.amount, null, null, "Escrow balance insufficient", result.claimId!);
+        cmd.releaseClaimSlot.run(packet.id);
         return c.json({ error: "Escrow balance insufficient — packet cannot be paid out right now." }, 402);
       }
     }
@@ -978,6 +986,7 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
           "Settlement succeeded but no tx signature returned",
           claimId
         );
+        cmd.releaseClaimSlot.run(packet.id);
         return c.json({
           claimed: result.amount,
           simulated: false,
@@ -994,8 +1003,10 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
           null,
           claimId
         );
-        cmd.claimSlot.run(packet.id);
-        cmd.updatePacketSent.run(result.amount, packet.id);
+        const sent = cmd.updatePacketSent.run(result.amount, packet.id, result.amount);
+        if (!sent.changes) {
+          console.error(`[settlement] updatePacketSent ceiling breached for packet ${packet.id} tx ${txSig}`);
+        }
       }
     } else {
       cmd.settleClaim.run(
@@ -1006,6 +1017,7 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
         settlement.error ?? "Unknown settlement error",
         claimId
       );
+      cmd.releaseClaimSlot.run(packet.id);
       return c.json({
         claimed: result.amount,
         simulated: false,
@@ -1021,6 +1033,9 @@ app.post("/api/packets/:id/claim", rateLimit("packetClaim"), async (c) => {
     }
     if (message.includes("claims_request_id")) {
       return c.json({ error: "This claim request has already been processed." }, 409);
+    }
+    if (message === "PACKET_FULL") {
+      return c.json({ error: "Packet is empty — all slots claimed." }, 400);
     }
     throw err;
   }
