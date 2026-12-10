@@ -241,6 +241,7 @@ function publicIdentity(identity: Identity, viewerId: string, records = recordCa
     verified: identity.verified,
     socialHandle: identity.socialHandle,
     avatarUrl: identity.avatarUrl ?? null,
+    demoMode: identity.demoMode ?? false,
     followers: q.followersCount(identity.id),
     record,
     wallets: wallets.map((w) => ({
@@ -350,7 +351,11 @@ app.get("/api/feed", rateLimit("feed"), (c) => {
   const records = recordCache();
   // The main feed is the public tier. Circle calls live inside their circle,
   // private calls only in their author's own view.
-  const visible = q.calls().filter((call) => call.visibility === "public");
+  let visible = q.calls().filter((call) => call.visibility === "public");
+  // Demo mode: show demo-seeded calls. Real mode: hide them.
+  if (me && me.demoMode === false) {
+    visible = visible.filter((call) => call.isDemo === false);
+  }
   const identities = new Map(q.identities().map((i) => [i.id, i]));
 
   const membersByCircle = new Map<string, Set<string>>();
@@ -528,8 +533,13 @@ function circleRecord(circleId: string) {
 }
 
 app.get("/api/circles", (c) => {
+  const me = optionalIdentity(c);
+  let circles = q.circles();
+  if (me && me.demoMode === false) {
+    circles = circles.filter((circle) => circle.isDemo === false);
+  }
   return c.json({
-    items: q.circles().map((circle) => ({
+    items: circles.map((circle) => ({
       ...circle,
       memberCount: q.members(circle.id).length,
       record: circleRecord(circle.id),
@@ -860,10 +870,15 @@ app.get("/api/packets", async (c) => {
   const records = recordCache();
   const myClaims = me ? q.claimsBy(me.id) : [];
   const myCircleIds = me ? new Set(q.circlesFor(me.id).map((m) => m.circleId)) : new Set();
+  // Demo mode: show demo packets. Real mode: hide them.
+  let packets = q.packets();
+  if (me && me.demoMode === false) {
+    packets = packets.filter((packet) => packet.isDemo === false);
+  }
 
   return c.json({
     items: await Promise.all(
-      q.packets().map(async (packet) => {
+      packets.map(async (packet) => {
         const circle = packet.circleId ? q.circle(packet.circleId) : null;
         const creator = q.identity(packet.creatorId);
         // The claimer's answer is not known yet, so the server cannot honestly
@@ -1237,6 +1252,23 @@ app.delete("/api/profile/avatar", rateLimit("general"), (c) => {
   return c.json({ avatarUrl: null, profile: updated ? publicIdentity(updated, me.id) : null });
 });
 
+app.get("/api/settings/demo-mode", rateLimit("general"), (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const identity = q.identity(me.id);
+  return c.json({ demoMode: identity?.demoMode === true });
+});
+
+app.post("/api/settings/demo-mode", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const body = await c.req.json().catch(() => ({}));
+  const enable = body.enable !== undefined ? Boolean(body.enable) : true;
+  db.prepare("UPDATE identities SET demo_mode = ? WHERE id = ?").run(enable ? 1 : 0, me.id);
+  const identity = q.identity(me.id);
+  return c.json({ demoMode: identity?.demoMode === true });
+});
+
 app.post("/api/follow", async (c) => {
   const me = requireIdentity(c);
   if (!isIdentity(me)) return me;
@@ -1608,6 +1640,15 @@ app.get("*", serveStatic({ path: "./dist/index.html" }));
 
 // Start the indexer background loop
 startIndexer();
+
+/**
+ * Demo mode: wipe + seed dummy data on boot, then reseed every 24h.
+ * No real funds, no mainnet — Devnet only.
+ */
+if (process.env.DEMO_MODE === "1") {
+  const { runDemo } = await import("./demo.ts");
+  void runDemo().catch((err) => console.error("[demo] boot seed failed:", err));
+}
 
 export default {
   port: Number(process.env.PORT ?? 3001),

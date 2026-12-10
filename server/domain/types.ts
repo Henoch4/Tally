@@ -23,6 +23,8 @@ export interface Identity {
   /** Custom profile image URL; null falls back to a generated avatar from the
    *  handle. Served from this app when uploaded; any https URL also works. */
   avatarUrl?: string | null;
+  /** Demo mode: show seeded demo data when true, hide it when false. */
+  demoMode?: boolean;
 }
 
 export interface LinkedWallet {
@@ -65,6 +67,7 @@ export interface Call {
   closedAt: number | null;
   endorsements: number;
   createdAt: number;
+  isDemo: boolean;
 }
 
 export type CallUpdateKind =
@@ -97,6 +100,7 @@ export interface Circle {
   paid: boolean;
   priceUsd: number;
   createdAt: number;
+  isDemo: boolean;
 }
 
 export interface CircleMember {
@@ -132,6 +136,7 @@ export interface Packet {
   };
   expiresAt: number;
   createdAt: number;
+  isDemo: boolean;
 }
 
 export interface PacketClaim {

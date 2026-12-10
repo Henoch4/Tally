@@ -1,76 +1,126 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, useAsync } from "../api.ts";
-import { Card, Empty, Pill, ScoreBadge, Spinner } from "../components/ui.tsx";
+import { useApp } from "../App.tsx";
+import { Spinner } from "../components/ui.tsx";
+
+type CTab = "All" | "Free" | "Paid";
+const CTABS: CTab[] = ["All", "Free", "Paid"];
+const CIRCLE_COLORS = ["#F5C451", "#7FE3B0", "#FF9C7A", "#9DB0FF", "#D4B8FF"];
+
+function monogram(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2 && parts[0]?.[0] && parts[1]?.[0]) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+}
 
 export default function Circles() {
-  const { data, loading, error } = useAsync(() => api.circles(), []);
+  const { data, loading, error, reload } = useAsync(() => api.circles(), []);
+  const { boot, authenticated, openWallet, reloadBoot } = useApp();
+  const [ctab, setCtab] = useState<CTab>("All");
+  const [joining, setJoining] = useState<string | null>(null);
+  const [localJoined, setLocalJoined] = useState<Record<string, boolean>>({});
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const indRef = useRef<HTMLElement | null>(null);
+
   const items = data?.items ?? [];
+  const myCircleIds = useMemo(() => new Set(boot?.myCircleIds ?? []), [boot?.myCircleIds]);
+
+  useEffect(() => {
+    const box = tabsRef.current;
+    const ind = indRef.current;
+    if (!box || !ind) return;
+    const active = box.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!active) return;
+    ind.style.width = `${active.offsetWidth}px`;
+    ind.style.transform = `translateX(${active.offsetLeft}px)`;
+  }, [ctab]);
+
+  const filtered = useMemo(() => {
+    if (ctab === "Free") return items.filter((c) => !c.paid);
+    if (ctab === "Paid") return items.filter((c) => c.paid);
+    return items;
+  }, [items, ctab]);
+
+  async function handleJoin(slug: string, id: string) {
+    if (!authenticated) {
+      openWallet();
+      return;
+    }
+    setJoining(id);
+    try {
+      await api.joinCircle(slug);
+      setLocalJoined((prev) => ({ ...prev, [id]: true }));
+      reloadBoot();
+      reload();
+    } catch {
+      // ignore or let user see unchanged state
+    } finally {
+      setJoining(null);
+    }
+  }
 
   return (
-    <div className="mx-auto max-w-[1080px]">
-      <header className="border-b border-line pb-4">
-        <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-ink">Circles</h1>
-        <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">
-          Small groups, roughly 5–150 people. Density is what makes a feed trustworthy — and a circle
-          carries its own record, so a shady one cannot hide behind its loudest member.
-        </p>
-      </header>
-
-      {loading && <Spinner label="Loading circles" />}
-      {error && (
-        <div className="mt-4 rounded-lg border border-danger/30 bg-danger/5 p-3 text-[12.5px] text-danger">{error}</div>
-      )}
-      {!loading && items.length === 0 && (
-        <div className="mt-6">
-          <Empty title="No circles yet" body="Circles are the entry point for a cold start — density beats reach." />
-        </div>
-      )}
-
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        {items.map((circle) => (
-          <Link
-            key={circle.id}
-            to={`/c/${circle.slug}`}
-            className="group flex flex-col rounded-xl border border-line bg-surface p-4 transition-colors hover:border-line/80 hover:bg-raised focus-ring"
+    <>
+      <h1 className="pt st">Circles</h1>
+      <div ref={tabsRef} className="tabs st" role="group" aria-label="Filter circles">
+        <i ref={indRef} className="ind" />
+        {CTABS.map((t) => (
+          <button
+            key={t}
+            type="button"
+            className="tab pr"
+            aria-pressed={ctab === t}
+            onClick={() => setCtab(t)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <h2 className="min-w-0 truncate text-[14px] font-semibold text-ink">{circle.name}</h2>
-              {circle.record && <ScoreBadge record={circle.record} />}
-            </div>
-
-            {(circle.paid || circle.visibility === "request") && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {circle.paid && <Pill tone="warn">PAID ${circle.priceUsd}/MO</Pill>}
-                {circle.visibility === "request" && <Pill>BY REQUEST</Pill>}
-              </div>
-            )}
-
-            <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-muted">{circle.description}</p>
-
-            <div className="mt-auto flex items-center gap-3.5 border-t border-line-soft pt-2.5 text-[11px] text-faint">
-              <span className="whitespace-nowrap">
-                <span className="num text-muted">{circle.memberCount}</span> members
-              </span>
-              <span className="whitespace-nowrap">
-                <span className="num text-muted">{circle.openCalls}</span> open
-              </span>
-              <span className="whitespace-nowrap">
-                <span className="num text-muted">{circle.record?.eligibleCalls ?? 0}</span> scored
-              </span>
-              <span className="ml-auto whitespace-nowrap text-muted group-hover:text-accent">enter →</span>
-            </div>
-          </Link>
+            {t}
+          </button>
         ))}
       </div>
 
-      <Card className="mt-6 p-4">
-        <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Circle reputation</div>
-        <p className="mt-1.5 max-w-3xl text-[12px] leading-relaxed text-muted">
-          A circle's score is computed from its members' realised calls using the same filters as an
-          individual record — dust excluded, illiquid tokens excluded, minimum sample enforced. Paid circles
-          must show the owner's full Track Record at the paywall, losses included.
-        </p>
-      </Card>
-    </div>
+      {loading && <Spinner label="Loading circles" />}
+      {error && (
+        <div className="alert" role="alert">
+          <b>Could not load circles</b>
+          {error}
+        </div>
+      )}
+
+      {!loading &&
+        !error &&
+        filtered.map((c, idx) => {
+          const isJoined = localJoined[c.id] ?? myCircleIds.has(c.id);
+          const color = CIRCLE_COLORS[idx % CIRCLE_COLORS.length];
+          return (
+            <div key={c.id} className="card cir st pr" style={{ "--k": Math.min(idx + 1, 10) } as React.CSSProperties}>
+              <span className="ic" style={{ background: color }}>
+                {monogram(c.name)}
+              </span>
+              <div>
+                <h3>
+                  <Link to={`/c/${c.slug}`}>{c.name}</Link>
+                </h3>
+                <p className="mu" style={{ fontSize: 13 }}>
+                  {c.memberCount ?? 0} members · {c.paid ? `Paid · $${c.priceUsd} / mo` : "Free"}
+                </p>
+              </div>
+              <button
+                type="button"
+                className={`btn sm ${isJoined ? "dk" : "pu"}`}
+                disabled={joining === c.id}
+                onClick={() => !isJoined && handleJoin(c.slug, c.id)}
+              >
+                {joining === c.id ? "Joining…" : isJoined ? "✓ Joined" : "Join"}
+              </button>
+            </div>
+          );
+        })}
+
+      {!loading && !error && filtered.length === 0 && (
+        <div className="empty">No circles in this filter yet.</div>
+      )}
+    </>
   );
 }

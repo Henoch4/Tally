@@ -21,7 +21,7 @@ export function Pill({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-5 tracking-wide ${TONES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 min-h-[44px] text-[11px] font-medium leading-5 tracking-wide ${TONES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -93,13 +93,17 @@ export function SectionTitle({
   children,
   right,
   hint,
+  className = "",
+  style,
 }: {
   children: ReactNode;
   right?: ReactNode;
   hint?: string;
+  className?: string;
+  style?: React.CSSProperties;
 }) {
   return (
-    <div className="mb-3 flex items-baseline justify-between gap-4">
+    <div className={`mb-3 flex items-baseline justify-between gap-4 ${className}`} style={style}>
       <div>
         <h2 className="text-[13px] font-semibold uppercase tracking-[0.1em] text-muted">{children}</h2>
         {hint && <p className="mt-1 text-[12px] text-faint">{hint}</p>}
@@ -109,9 +113,9 @@ export function SectionTitle({
   );
 }
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function Card({ children, className = "", style }: { children: ReactNode; className?: string; style?: React.CSSProperties }) {
   return (
-    <div className={`rounded-xl border border-line bg-surface ${className}`}>{children}</div>
+    <div className={`rounded-xl border border-line bg-surface ${className}`} style={style}>{children}</div>
   );
 }
 

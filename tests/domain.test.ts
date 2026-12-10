@@ -48,6 +48,7 @@ function mkCall(o: Partial<Call> = {}): Call {
     closedAt: NOW - 5 * D,
     endorsements: 0,
     createdAt: NOW - 10 * D,
+    isDemo: false,
     ...o,
   };
 }
@@ -84,6 +85,7 @@ function mkPacket(o: Partial<Packet> = {}): Packet {
     rules: {},
     expiresAt: NOW + D,
     createdAt: NOW - H,
+    isDemo: false,
     ...o,
   };
 }

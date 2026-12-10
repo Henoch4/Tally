@@ -265,6 +265,7 @@ for (const c of CIRCLES) {
     c.paid ? 1 : 0,
     c.price,
     NOW - 120 * D,
+    1,
   );
   c.members.forEach((handle, i) => {
     const role = handle === c.owner ? "owner" : c.mods.includes(handle) ? "mod" : "member";
@@ -460,6 +461,7 @@ for (const c of ALL_CALLS) {
     closedAt,
     c.endorsements ?? 0,
     entryAt,
+    1,
   );
 
   cmd.insertUpdate.run(

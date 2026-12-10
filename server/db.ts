@@ -36,7 +36,8 @@ export function migrate(): void {
       bio TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
       verified INTEGER NOT NULL DEFAULT 0,
-      social_handle TEXT
+      social_handle TEXT,
+      demo_mode INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS wallets (
@@ -58,7 +59,8 @@ export function migrate(): void {
       member_cap INTEGER NOT NULL DEFAULT 150,
       paid INTEGER NOT NULL DEFAULT 0,
       price_usd REAL NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS circle_members (
@@ -94,7 +96,8 @@ export function migrate(): void {
       exit_price_usd REAL,
       closed_at INTEGER,
       endorsements INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS calls_author ON calls(author_id);
     CREATE INDEX IF NOT EXISTS calls_circle ON calls(circle_id);
@@ -180,6 +183,9 @@ export function migrate(): void {
   // its old columns forever. Add columns explicitly so a stale tally.db still
   // works after a schema change.
   ensureColumn("identities", "avatar_url", "avatar_url TEXT");
+  ensureColumn("identities", "demo_mode", "demo_mode INTEGER NOT NULL DEFAULT 1");
+  ensureColumn("calls", "is_demo", "is_demo INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("circles", "is_demo", "is_demo INTEGER NOT NULL DEFAULT 0");
   ensureColumn("wallet_nonces", "identity_id", "identity_id TEXT");
   ensureColumn("packets", "token_mint", "token_mint TEXT");
   ensureColumn("packets", "decimals", "decimals INTEGER DEFAULT 9");
@@ -241,6 +247,7 @@ function toIdentity(r: any): Identity {
     verified: bool(r.verified),
     socialHandle: r.social_handle ?? null,
     avatarUrl: r.avatar_url ?? null,
+    demoMode: bool(r.demo_mode),
   };
 }
 
@@ -282,6 +289,7 @@ function toCall(r: any): Call {
     closedAt: r.closed_at ?? null,
     endorsements: r.endorsements ?? 0,
     createdAt: r.created_at,
+    isDemo: bool(r.is_demo),
   };
 }
 
@@ -309,6 +317,7 @@ function toCircle(r: any): Circle {
     paid: bool(r.paid),
     priceUsd: r.price_usd,
     createdAt: r.created_at,
+    isDemo: bool(r.is_demo),
   };
 }
 
@@ -340,6 +349,7 @@ function toPacket(r: any): Packet {
     rules: JSON.parse(r.rules || "{}"),
     expiresAt: r.expires_at,
     createdAt: r.created_at,
+    isDemo: bool(r.is_demo),
   };
 }
 

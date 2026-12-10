@@ -77,7 +77,7 @@ export interface Record {
 
 export interface CallView {
   call: Call;
-  author: { id: string; handle: string; displayName: string; verified: boolean; avatarUrl?: string | null };
+  author: { id: string; handle: string; displayName: string; verified: boolean; avatarUrl?: string | null; demoMode?: boolean };
   authorRecord: Record;
   circle: { id: string; slug: string; name: string } | null;
   pretrade: PreTrade;
@@ -167,6 +167,7 @@ export interface Profile {
   followers: number;
   record: Record;
   wallets: { address: string; masked: boolean; verified: boolean; isPrimary: boolean; outflowFlagged: boolean }[];
+  demoMode?: boolean;
 }
 
 export interface Me {
@@ -222,6 +223,13 @@ export const api = {
 
   removeAvatar: () =>
     jsonFetch<{ avatarUrl: null; profile: Profile | null }>("/api/profile/avatar", { method: "DELETE" }),
+
+  getDemoMode: () => jsonFetch<{ demoMode: boolean }>("/api/settings/demo-mode"),
+  setDemoMode: (enable: boolean) =>
+    jsonFetch<{ demoMode: boolean }>("/api/settings/demo-mode", {
+      method: "POST",
+      body: JSON.stringify({ enable }),
+    }),
   walletNonce: (address: string) =>
     jsonFetch<{ nonce: string; message: string }>("/api/wallets/nonce", {
       method: "POST",

@@ -118,9 +118,7 @@ export default function Feed() {
     <>
       <section className="hd st" style={{ "--k": 0 } as React.CSSProperties}>
         <div>
-          <p className="mu" style={{ fontWeight: 700 }}>
-            Your record
-          </p>
+          <h1 className="pt st">Calls</h1>
           <div className="big">
             <span>{displayScore}</span>
             <small>/100</small>
