@@ -15,6 +15,14 @@ import { consumeNonce, isValidAddress, issueNonce, verifySignature } from "./sol
 import { settleClaim, getEscrowAddress, getEscrowBalance } from "./solana/settlement.ts";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import {
+  startIndexer,
+  stopIndexer,
+  runIndexerCycle,
+  isIndexerRunning,
+  POLL_INTERVAL_MS,
+  indexerLastRefresh,
+} from "./indexer/indexer.ts";
 
 const app = new Hono();
 
@@ -1234,6 +1242,32 @@ app.delete("/api/tokens/:mint", rateLimit("general"), async (c) => {
 
 app.get("/api/health", (c) => c.json({ ok: true, time: Date.now() }));
 
+/* --------------------------------- indexer -------------------------------- */
+
+app.get("/api/indexer/status", (c) => {
+  return c.json({
+    running: isIndexerRunning(),
+    intervalMs: POLL_INTERVAL_MS,
+    lastRefresh: indexerLastRefresh,
+  });
+});
+
+app.post("/api/indexer/refresh", rateLimit("priceRefresh"), async (c) => {
+  await runIndexerCycle();
+  return c.json({ ok: true, refreshedAt: Date.now() });
+});
+
+app.post("/api/indexer/start", (c) => {
+  startIndexer();
+  return c.json({ running: true });
+});
+
+app.post("/api/indexer/stop", (c) => {
+  stopIndexer();
+  return c.json({ running: false });
+});
+
+
 // Unknown API paths must not fall through to index.html with a 200 — that turns
 // a typo into a successful request that returns HTML.
 app.all("/api/*", (c) => c.json({ error: "unknown endpoint" }, 404));
@@ -1254,6 +1288,9 @@ app.post("/api/auth/logout", (c) => {
 // Production: serve the built SPA. In dev, Vite serves it on :5173.
 app.use("/*", serveStatic({ root: "./dist" }));
 app.get("*", serveStatic({ path: "./dist/index.html" }));
+
+// Start the indexer background loop
+startIndexer();
 
 export default {
   port: Number(process.env.PORT ?? 3001),

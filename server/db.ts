@@ -10,6 +10,7 @@ import type {
   CircleMember,
   Follow,
   Identity,
+  IndexerState,
   LinkedWallet,
   Packet,
   PacketClaim,
@@ -194,6 +195,7 @@ export function migrate(): void {
   // Token registry: tracks which SPL mints the reserve can pay out.
   db.exec("CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, mint TEXT NOT NULL UNIQUE, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 9, is_active INTEGER NOT NULL DEFAULT 1, reserve_balance REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
   db.exec("CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint)");
+  db.exec("CREATE TABLE IF NOT EXISTS indexer_state (id TEXT PRIMARY KEY, last_block_slot INTEGER, last_price_update INTEGER, updated_at INTEGER NOT NULL)");
   // Packet escrow addresses: each packet gets its own escrow wallet for non-custodial settlement.
   ensureColumn("packets", "escrow_address", "escrow_address TEXT");
   db.exec("CREATE TABLE IF NOT EXISTS circle_invites (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL REFERENCES circles(id) ON DELETE CASCADE, inviter_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE, code TEXT NOT NULL UNIQUE, uses_remaining INTEGER NOT NULL DEFAULT 1, max_uses INTEGER NOT NULL DEFAULT 1, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER)");
@@ -358,6 +360,15 @@ function toToken(r: any): Token {
   };
 }
 
+function toIndexerState(r: any): IndexerState {
+  return {
+    id: r.id,
+    lastBlockSlot: r.last_block_slot ?? null,
+    lastPriceUpdate: r.last_price_update ?? null,
+    updatedAt: r.updated_at,
+  };
+}
+
 function toCircleInvite(r: any): CircleInvite {
   return {
     id: r.id,
@@ -467,6 +478,11 @@ export const q = {
     return r ? toToken(r) : null;
   },
 
+  indexerState: (): IndexerState | null => {
+    const r = db.query("SELECT * FROM indexer_state WHERE id = 'main'").get();
+    return r ? toIndexerState(r) : null;
+  },
+
   circleInvites: (circleId: string): CircleInvite[] =>
     db
       .query("SELECT * FROM circle_invites WHERE circle_id = ? ORDER BY created_at DESC")
@@ -530,6 +546,10 @@ export const cmd = {
     `UPDATE tokens SET symbol = ?, decimals = ?, is_active = ?, reserve_balance = ?, updated_at = ? WHERE id = ?`
   ),
   deleteToken: db.prepare(`DELETE FROM tokens WHERE id = ?`),
+  upsertIndexerState: db.prepare(
+    `INSERT OR REPLACE INTO indexer_state (id, last_block_slot, last_price_update, updated_at)
+     VALUES (?, ?, ?, ?)`
+  ),
   insertCircleInvite: db.prepare(
     `INSERT INTO circle_invites (id, circle_id, inviter_id, code, uses_remaining, max_uses, expires_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -573,7 +593,8 @@ export function wipe(): void {
     DELETE FROM tokens;
     DELETE FROM circle_invites;
     DELETE FROM circle_join_requests;
+    DELETE FROM indexer_state;
   `);
 }
 
-export { toCall, toIdentity, toCircle, toCircleInvite, toCircleJoinRequest, toPacket };
+export { toCall, toIdentity, toCircle, toCircleInvite, toCircleJoinRequest, toIndexerState, toPacket };

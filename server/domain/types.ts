@@ -184,3 +184,10 @@ export interface Follow {
   mirrorAlerts: boolean;
   createdAt: number;
 }
+
+export interface IndexerState {
+  id: string;
+  lastBlockSlot: number | null;
+  lastPriceUpdate: number | null;
+  updatedAt: number;
+}
