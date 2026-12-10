@@ -23,13 +23,13 @@ function rid(p: string): string {
 
 /**
  * Run one price indexer cycle: fetch prices for all tracked token mints,
- * update call current prices,
- * auto-resolve calls when price crosses invalidation or target.
+ * update current prices for all calls (open and closed), auto-resolve open
+ * calls when price crosses invalidation or target.
  */
 export async function runIndexerCycle(): Promise<void> {
   const mints: string[] = [];
-  const openCalls = q.calls();
-  for (const call of openCalls) {
+  const allCalls = q.calls();
+  for (const call of allCalls) {
     if (call.tokenMint && !mints.includes(call.tokenMint)) {
       mints.push(call.tokenMint);
     }
@@ -50,29 +50,32 @@ export async function runIndexerCycle(): Promise<void> {
       console.error("[indexer] Failed to insert price history:", err);
     }
 
-    // Update all open calls with this mint
-    const callsToUpdate = openCalls.filter((c) => c.tokenMint === p.mint);
+    // Update ALL calls with this mint (open and closed)
+    const callsToUpdate = allCalls.filter((c) => c.tokenMint === p.mint);
     for (const call of callsToUpdate) {
       cmd.setCallPrice.run(p.priceUsd, call.id);
 
-      const evaluation = evaluateCall(call, p.priceUsd);
-      if (evaluation.changed) {
-        cmd.resolveCall.run(
-          evaluation.status,
-          p.priceUsd,
-          now,
-          p.priceUsd,
-          call.id
-        );
-        cmd.insertUpdate.run(
-          rid("upd"),
-          call.id,
-          evaluation.kind!,
-          evaluation.message!,
-          p.priceUsd,
-          1,
-          now
-        );
+      // Only attempt to resolve open calls; closed calls stay resolved
+      if (call.status === "open") {
+        const evaluation = evaluateCall(call, p.priceUsd);
+        if (evaluation.changed) {
+          cmd.resolveCall.run(
+            evaluation.status,
+            p.priceUsd,
+            now,
+            p.priceUsd,
+            call.id
+          );
+          cmd.insertUpdate.run(
+            rid("upd"),
+            call.id,
+            evaluation.kind!,
+            evaluation.message!,
+            p.priceUsd,
+            1,
+            now
+          );
+        }
       }
     }
   }
