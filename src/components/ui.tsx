@@ -30,7 +30,7 @@ export function Pill({
 
 export function StatusPill({ status }: { status: CallStatus }) {
   if (status === "target") return <Pill tone="accent">TARGET HIT</Pill>;
-  if (status === "invalidated") return <Pill tone="danger">WRONG INVALIDATED</Pill>;
+  if (status === "invalidated") return <Pill tone="danger">INVALIDATED</Pill>;
   if (status === "closed") return <Pill tone="neutral">CLOSED</Pill>;
   return <Pill tone="neutral">OPEN</Pill>;
 }
@@ -155,7 +155,9 @@ export function RiskBar({ entry, current, stop, target }: { entry: number; curre
       <div className="absolute inset-y-0 w-px bg-ink/40" style={{ left: at(entry) }} />
       {target != null && <div className="absolute inset-y-0 w-px bg-accent" style={{ left: at(target) }} />}
       <div
-        className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink ring-2 ring-bg"
+        className={`absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink ring-2 ${
+          invalidated ? "ring-danger" : "ring-accent"
+        }`}
         style={{ left: at(current) }}
       />
     </div>

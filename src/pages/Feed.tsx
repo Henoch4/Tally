@@ -11,6 +11,7 @@ export default function Feed() {
   const { me } = useApp();
   const [filter, setFilter] = useState<Filter>("all");
   const [priceNote, setPriceNote] = useState<string | null>(null);
+  const [priceDegraded, setPriceDegraded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // Pagination state
@@ -27,13 +28,17 @@ export default function Feed() {
       .refreshPrices()
       .then((res) => {
         if (cancelled) return;
+        setPriceDegraded(Boolean(res.degraded) || res.updated < res.requested);
         if (res.degraded) setPriceNote("price feed unavailable — showing seeded prices");
         else if (res.resolved > 0) {
           setPriceNote(`${res.updated} prices live · ${res.resolved} call${res.resolved === 1 ? "" : "s"} auto-resolved`);
         } else setPriceNote(`${res.updated} of ${res.requested} prices live`);
       })
       .catch(() => {
-        if (!cancelled) setPriceNote("price feed offline — seeded prices stand");
+        if (!cancelled) {
+          setPriceNote("price feed offline — seeded prices stand");
+          setPriceDegraded(true);
+        }
       })
       .finally(() => !cancelled && setRefreshing(false));
     return () => {
@@ -101,7 +106,7 @@ export default function Feed() {
         </div>
       </header>
 
-      {priceNote && /unavailable|offline|stand/.test(priceNote) && (
+      {priceNote && priceDegraded && (
         // Stale prices are a data-integrity state, not a timestamp. They get a
         // banner that is impossible to scroll past without noticing.
         <div className="mt-3 flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/[0.07] px-3 py-2">
@@ -132,7 +137,7 @@ export default function Feed() {
             <span className="num ml-1.5 text-[11px] text-faint">{counts[key]}</span>
           </button>
         ))}
-        {priceNote && !/unavailable|offline|stand/.test(priceNote) && (
+        {priceNote && !priceDegraded && (
           <span className="ml-auto text-[11px] text-muted">
             {refreshing && <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />}
             {priceNote}
@@ -206,8 +211,7 @@ export default function Feed() {
               </li>
             </ul>
             <p className="mt-2.5 border-t border-line-soft pt-2.5 text-[11px] leading-relaxed text-faint">
-              Likes and follower counts are deliberately absent from the ranking vector. Expand “why this is
-              here” on any call to audit its position.
+              Expand “why this is here” on any call to audit its position.
             </p>
           </Card>
         </aside>

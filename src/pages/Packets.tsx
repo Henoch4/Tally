@@ -163,6 +163,11 @@ function PacketCard({
               disabled={Boolean(claimed)}
               className="mt-1.5 w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink placeholder:text-faint focus-ring"
             />
+            {needsAnswer && !claimed && (
+              <p aria-live="polite" className="mt-1 text-[10.5px] text-faint">
+                Answer required to claim.
+              </p>
+            )}
           </div>
         )}
 

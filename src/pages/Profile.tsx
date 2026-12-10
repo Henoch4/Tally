@@ -129,9 +129,9 @@ export default function ProfilePage() {
       {/* The excluded counts are shown, not hidden — otherwise the filters look like convenient omissions. */}
       <p className="border-b border-line py-2.5 text-[12px] leading-relaxed text-muted">
         Excluded from this record:{" "}
-        <span className="num text-ink">{record.excluded.dust}</span> dust,{" "}
-        <span className="num text-ink">{record.excluded.illiquid}</span> illiquid-token,{" "}
-        <span className="num text-ink">{record.excluded.open}</span> open. Dust and illiquid positions never
+        <span className="num text-ink">{record.excluded?.dust ?? 0}</span> dust,{" "}
+        <span className="num text-ink">{record.excluded?.illiquid ?? 0}</span> illiquid-token,{" "}
+        <span className="num text-ink">{record.excluded?.open ?? 0}</span> open. Dust and illiquid positions never
         count — that is the anti-wash-trading floor, and it applies to everyone equally.
       </p>
 
@@ -177,7 +177,14 @@ export default function ProfilePage() {
                       <span className={w.verified ? "text-accent" : "text-warn"}>
                         {w.verified ? "signature verified" : "not verified"}
                       </span>
-                      {w.outflowFlagged && <span className="text-danger">outflow flagged</span>}
+                      {w.outflowFlagged && (
+                        <span
+                          className="text-danger"
+                          title="Funds were observed moving from this linked wallet to an unlinked wallet — a possible sybil signal."
+                        >
+                          outflow flagged
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

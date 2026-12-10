@@ -76,7 +76,7 @@ export default function CallDetail() {
                 sub={pct(delta)}
                 tone={delta >= 0 ? "accent" : "danger"}
               />
-              <Stat label="Invalidation" value={usd(call.invalidationPriceUsd)} sub={`${distanceToStop.toFixed(1)}% away`} tone="danger" />
+              <Stat label="Invalidation" value={usd(call.invalidationPriceUsd)} sub={`${distanceToStop.toFixed(1)}% away`} tone={call.currentPriceUsd <= call.invalidationPriceUsd * 1.1 ? "danger" : undefined} />
               <Stat label="Target" value={call.targetPriceUsd ? usd(call.targetPriceUsd) : "—"} sub={call.horizon} />
             </div>
 
@@ -297,7 +297,7 @@ function PreTradePanel({ call, pretrade }: { call: any; pretrade: any }) {
         </button>
 
         {!pretrade.buyEnabled && pretrade.delayMinutesRemaining > 0 && (
-          <p className="mt-2 text-[11px] leading-snug text-danger">
+          <p className="mt-2 text-[11px] leading-snug text-warn">
             Clears in {pretrade.delayMinutesRemaining} minutes. The delay exists so a whale exit is not
             immediately converted into your entry.
           </p>

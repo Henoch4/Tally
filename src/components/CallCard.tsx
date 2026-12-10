@@ -47,7 +47,7 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
           </span>
         </div>
 
-        <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-muted">{call.thesis}</p>
+        <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-ink/90">{call.thesis}</p>
 
         <div className="mt-3 flex items-center gap-5">
           <div className="flex-1">
@@ -68,7 +68,7 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
                 {usd(call.currentPriceUsd)} ({pct(delta)})
               </span>
             </span>
-            <span className="hidden text-muted xl:inline">
+            <span className="hidden text-muted md:inline">
               liq <span className="num text-ink">{compact(call.liquidityUsd)}</span>
             </span>
           </div>
@@ -88,7 +88,7 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
               <div className="flex items-start gap-2 rounded-lg border border-warn/25 bg-warn/[0.07] px-2.5 py-1.5">
                 <span className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
                 <span className="text-[11.5px] leading-snug text-warn">
-                  Caller exited {timeAgo(call.exitedAt!)}. This notice cannot be turned off.
+                  Caller exited {timeAgo(call.exitedAt!)}.
                 </span>
               </div>
             )}
@@ -119,10 +119,16 @@ export default function CallCard({ item, showReasons = false }: { item: CallView
               ))}
             </ul>
           </details>
+        ) : warningCount > 0 ? (
+          <Link
+            to={`/call/${call.id}`}
+            className="text-[11px] text-warn hover:text-warn/80 focus-ring"
+            aria-label={`View ${warningCount} disclosure${warningCount === 1 ? "" : "s"} for this call`}
+          >
+            {warningCount} disclosure{warningCount === 1 ? "" : "s"} →
+          </Link>
         ) : (
-          <span className="text-[11px] text-muted">
-            {warningCount > 0 ? `${warningCount} disclosure${warningCount === 1 ? "" : "s"}` : ""}
-          </span>
+          <span className="text-[11px] text-muted" />
         )}
 
         <div className="flex shrink-0 items-center gap-2.5 text-[11px]">
