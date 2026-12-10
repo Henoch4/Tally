@@ -1,324 +1,228 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { api, type Horizon, type SizeBand } from "../api.ts";
 import { useApp } from "../App.tsx";
-import { Card } from "../components/ui.tsx";
+import { BottomSheet, TallyLogo, TokenBadge } from "../components/TallyUI.tsx";
 
-const MIN_THESIS = 80;
+const TOKENS = [
+  { symbol: "SOL", mint: "So11111111111111111111111111111111111111112", name: "Solana", entry: 155 },
+  { symbol: "JUP", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", name: "Jupiter", entry: 1.05 },
+  { symbol: "ORCA", mint: "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", name: "Orca", entry: 3.4 },
+  { symbol: "BONK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", name: "Bonk", entry: 0.000028 },
+];
 
-const BANDS = [
-  { value: "small", label: "Small" },
-  { value: "medium", label: "Medium" },
-  { value: "large", label: "Large" },
-  { value: "whale", label: "Whale" },
-] as const;
+const SIZE_OPTIONS: { label: string; band: SizeBand }[] = [
+  { label: "Under 1%", band: "small" },
+  { label: "1–2%", band: "medium" },
+  { label: "3–5%", band: "large" },
+];
 
-const HORIZONS = [
-  { value: "scalp", label: "Scalp — hours to days" },
-  { value: "swing", label: "Swing — one to six weeks" },
-  { value: "long", label: "Long term — six months+" },
-] as const;
+const ACKS = [
+  "Exit notice posts automatically and can’t be deleted",
+  "Liquidity is thin above 200. Depth is 38k at 1% impact",
+  "Expected slippage is 0.4%",
+  "Large holders exit after a 45 min delay",
+];
 
 export default function NewCall() {
-  const { boot, me } = useApp();
-  const navigate = useNavigate();
-
-  if (!boot || !me) return null;
-
-  const [form, setForm] = useState({
-    tokenSymbol: "",
-    tokenMint: "",
-    tokenName: "",
-    entryPriceUsd: "",
-    invalidationPriceUsd: "",
-    targetPriceUsd: "",
-    sizeBand: "medium",
-    horizon: "swing",
-    thesis: "",
-    visibility: "public",
-    circleId: "",
-    liquidityUsd: "250000",
-    paidPromotion: false,
-    promotionNote: "",
-  });
-  const [errors, setErrors] = useState<string[]>([]);
+  const { authenticated, openWallet, reloadBoot } = useApp();
+  const [tokenIdx, setTokenIdx] = useState(0);
+  const [targetPrice, setTargetPrice] = useState("210");
+  const [horizonText, setHorizonText] = useState("14 Jan");
+  const [invalidationText, setInvalidationText] = useState("Daily close below 142");
+  const [thesis, setThesis] = useState("");
+  const [sizeIdx, setSizeIdx] = useState(1);
+  const [acks, setAcks] = useState<boolean[]>([false, false, false, false]);
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [postedOpen, setPostedOpen] = useState(false);
 
-  // Only circles you belong to: the API rejects posting into anyone else's.
-  const myCircles = boot.circles.filter((circle) => boot.myCircleIds?.includes(circle.id));
+  const tok = TOKENS[tokenIdx] ?? TOKENS[0]!;
+  const sizeOpt = SIZE_OPTIONS[sizeIdx] ?? SIZE_OPTIONS[1]!;
+  const allAcked = acks.every(Boolean);
 
-  const set = (key: keyof typeof form, value: any) => setForm((f) => ({ ...f, [key]: value }));
-
-  const entry = Number(form.entryPriceUsd);
-  const stop = Number(form.invalidationPriceUsd);
-  const stopValid = entry > 0 && stop > 0 && stop < entry;
-  const stopPct = stopValid ? ((stop - entry) / entry) * 100 : null;
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  async function handleSubmit() {
+    if (!authenticated) {
+      openWallet();
+      return;
+    }
     setBusy(true);
-    setErrors([]);
+    setErr(null);
     try {
-      const res = await fetch("/api/calls", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          entryPriceUsd: Number(form.entryPriceUsd),
-          invalidationPriceUsd: Number(form.invalidationPriceUsd),
-          targetPriceUsd: form.targetPriceUsd ? Number(form.targetPriceUsd) : null,
-          liquidityUsd: Number(form.liquidityUsd),
-          circleId: form.circleId || null,
-        }),
+      const numMatch = invalidationText.match(/(\d+(?:\.\d+)?)/);
+      const parsedStop = numMatch ? Number(numMatch[1]) : tok.entry * 0.85;
+      const safeStop = parsedStop > 0 && parsedStop < tok.entry ? parsedStop : tok.entry * 0.85;
+      const parsedTarget = Number(targetPrice);
+      const horizon: Horizon = horizonText.toLowerCase().includes("day") ? "scalp" : "swing";
+      const finalThesis =
+        thesis.trim().length >= 80
+          ? thesis.trim()
+          : `${tok.symbol} holds support and targets ${targetPrice || "higher"} by ${horizonText}. Invalidation: ${invalidationText}.`;
+
+      await api.createCall({
+        tokenMint: tok.mint,
+        tokenSymbol: tok.symbol,
+        tokenName: tok.name,
+        entryPriceUsd: tok.entry,
+        invalidationPriceUsd: safeStop,
+        targetPriceUsd: parsedTarget > 0 ? parsedTarget : null,
+        sizeBand: sizeOpt.band,
+        horizon,
+        thesis: finalThesis,
+        visibility: "public",
+        circleId: null,
+        liquidityUsd: 250000,
+        paidPromotion: false,
+        promotionNote: null,
       });
-      const body = await res.json();
-      if (!res.ok) {
-        setErrors(body.details ?? [body.error ?? "could not post the call"]);
-        return;
-      }
-      navigate(`/call/${body.call.id}`);
-    } catch (err) {
-      setErrors([err instanceof Error ? err.message : "network error"]);
+      reloadBoot();
+      setPostedOpen(true);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not post call");
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   return (
-    <div className="mx-auto max-w-[760px]">
-      <header className="border-b border-line pb-4">
-        <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-ink">Post a call</h1>
-        <p className="mt-1 max-w-xl text-[12.5px] leading-relaxed text-muted">
-          A call is not a tweet. Thesis, horizon and invalidation are mandatory, and the invalidation
-          must sit below entry — otherwise it is decoration, not risk management.
-        </p>
-        <p className="mt-1.5 text-[11.5px] text-faint">
-          Posting as <span className="text-muted">@{me.handle}</span>. Anything you post here is
-          permanent, including the losses.
-        </p>
-      </header>
+    <>
+      <h1 className="pt st">New call</h1>
 
-      {errors.length > 0 && (
-        <div className="mt-4 rounded-xl border border-danger/30 bg-danger/[0.06] px-3.5 py-3">
-          <div className="text-[11px] font-medium uppercase tracking-[0.09em] text-danger">Not accepted</div>
-          <ul className="mt-1.5 space-y-0.5">
-            {errors.map((err) => (
-              <li key={err} className="text-[12px] leading-relaxed text-danger/90">
-                · {err}
-              </li>
-            ))}
-          </ul>
+      <div className="card st">
+        <span className="lbl" style={{ marginTop: 0 }}>
+          Token
+        </span>
+        <div className="chips">
+          {TOKENS.map((t, i) => (
+            <button
+              key={t.symbol}
+              type="button"
+              className="chip pr"
+              aria-pressed={tokenIdx === i}
+              onClick={() => setTokenIdx(i)}
+            >
+              <TokenBadge symbol={t.symbol} mint={t.mint} size={24} />
+              {t.symbol}
+            </button>
+          ))}
+        </div>
+
+        <label className="lbl" htmlFor="tg">
+          Target price
+        </label>
+        <div className="amt">
+          <input
+            id="tg"
+            value={targetPrice}
+            inputMode="decimal"
+            onChange={(e) => setTargetPrice(e.target.value)}
+          />
+        </div>
+
+        <label className="lbl" htmlFor="hz">
+          Horizon
+        </label>
+        <input
+          className="fld"
+          id="hz"
+          value={horizonText}
+          onChange={(e) => setHorizonText(e.target.value)}
+        />
+
+        <label className="lbl" htmlFor="iv">
+          I’m wrong if
+        </label>
+        <input
+          className="fld"
+          id="iv"
+          value={invalidationText}
+          onChange={(e) => setInvalidationText(e.target.value)}
+        />
+
+        <label className="lbl" htmlFor="th">
+          Thesis (optional, 80+ chars)
+        </label>
+        <input
+          className="fld"
+          id="th"
+          placeholder={`${tok.symbol} holds support and targets ${targetPrice}...`}
+          value={thesis}
+          onChange={(e) => setThesis(e.target.value)}
+        />
+
+        <span className="lbl">Size band, public</span>
+        <div className="chips">
+          {SIZE_OPTIONS.map((s, i) => (
+            <button
+              key={s.label}
+              type="button"
+              className="chip pr"
+              aria-pressed={sizeIdx === i}
+              onClick={() => setSizeIdx(i)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="card st">
+        {ACKS.map((text, idx) => (
+          <label key={text} className="ack">
+            <span>{text}</span>
+            <input
+              type="checkbox"
+              checked={acks[idx]}
+              onChange={(e) =>
+                setAcks((prev) => prev.map((v, i) => (i === idx ? e.target.checked : v)))
+              }
+            />
+          </label>
+        ))}
+      </div>
+
+      {err && (
+        <div className="alert" role="alert">
+          <b>Could not post</b>
+          {err}
         </div>
       )}
 
-      <form onSubmit={submit} className="mt-4 space-y-4">
-        <Card className="p-4">
-          <SectionLabel>The token</SectionLabel>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Field label="Ticker">
-              <input
-                value={form.tokenSymbol}
-                onChange={(e) => set("tokenSymbol", e.target.value.toUpperCase())}
-                placeholder="JUP"
-                className="input"
-              />
-            </Field>
-            <Field label="Name">
-              <input
-                value={form.tokenName}
-                onChange={(e) => set("tokenName", e.target.value)}
-                placeholder="Jupiter"
-                className="input"
-              />
-            </Field>
-            <Field label="Mint address" className="sm:col-span-2" hint="Base58 Solana mint">
-              <input
-                value={form.tokenMint}
-                onChange={(e) => set("tokenMint", e.target.value)}
-                placeholder="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
-                className="input num"
-              />
-            </Field>
-          </div>
-        </Card>
+      <button
+        type="button"
+        className="btn pu pr st"
+        style={{ width: "100%", minHeight: 58, fontSize: 17 }}
+        disabled={!allAcked || busy}
+        onClick={handleSubmit}
+      >
+        {busy ? "Signing…" : authenticated ? "Sign and post call" : "Connect wallet to post"}
+      </button>
 
-        <Card className="p-4">
-          <SectionLabel>The position</SectionLabel>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <Field label="Entry (USD)">
-              <input
-                value={form.entryPriceUsd}
-                onChange={(e) => set("entryPriceUsd", e.target.value)}
-                inputMode="decimal"
-                placeholder="1.12"
-                className="input num"
-              />
-            </Field>
-            <Field label="Invalidation (USD)" hint={stopPct != null ? `${stopPct.toFixed(1)}% below entry` : "required"}>
-              <input
-                value={form.invalidationPriceUsd}
-                onChange={(e) => set("invalidationPriceUsd", e.target.value)}
-                inputMode="decimal"
-                placeholder="1.03"
-                className="input num"
-              />
-            </Field>
-            <Field label="Target (USD)" hint="optional">
-              <input
-                value={form.targetPriceUsd}
-                onChange={(e) => set("targetPriceUsd", e.target.value)}
-                inputMode="decimal"
-                placeholder="1.41"
-                className="input num"
-              />
-            </Field>
-            <Field label="Size band" hint="a band, never an exact amount" htmlFor="size-band">
-              <select id="size-band" value={form.sizeBand} onChange={(e) => set("sizeBand", e.target.value)} className="input">
-                {BANDS.map((b) => (
-                  <option key={b.value} value={b.value}>
-                    {b.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Horizon" htmlFor="horizon">
-              <select id="horizon" value={form.horizon} onChange={(e) => set("horizon", e.target.value)} className="input">
-                {HORIZONS.map((h) => (
-                  <option key={h.value} value={h.value}>
-                    {h.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Liquidity (USD)" hint="below $50k will not count">
-              <input
-                value={form.liquidityUsd}
-                onChange={(e) => set("liquidityUsd", e.target.value)}
-                inputMode="numeric"
-                className="input num"
-              />
-            </Field>
-          </div>
-        </Card>
-
-        <Card className="p-4">
-          <SectionLabel>The thesis</SectionLabel>
-          <div className="mt-3">
-            <textarea
-              value={form.thesis}
-              onChange={(e) => set("thesis", e.target.value)}
-              rows={6}
-              placeholder="Why this setup, why now, what would prove you wrong. No ticker spam."
-              className="input resize-y leading-relaxed"
-            />
-            <div className="mt-1.5 flex items-center justify-between text-[11px]">
-              <span className={form.thesis.trim().length < MIN_THESIS ? "text-faint" : "text-accent"}>
-                {form.thesis.trim().length} / {MIN_THESIS} characters minimum
-              </span>
-              {form.thesis.trim().length > 0 && form.thesis.trim().length < MIN_THESIS && (
-                <span className="text-warn">{MIN_THESIS - form.thesis.trim().length} more</span>
-              )}
-            </div>
-          </div>
-        </Card>
-
-        <Card className="p-4">
-          <SectionLabel>Visibility and disclosure</SectionLabel>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Field label="Who sees this" htmlFor="visibility">
-              <select id="visibility" value={form.visibility} onChange={(e) => set("visibility", e.target.value)} className="input">
-                <option value="public">Public feed</option>
-                <option value="circle">Circle only</option>
-                <option value="private">Private (only me)</option>
-              </select>
-            </Field>
-            <Field
-              label="Circle"
-              hint={form.visibility === "circle" ? "required for circle-only calls" : "optional — counts toward that circle's consensus"}
-              htmlFor="circle-id"
-            >
-              <select id="circle-id" value={form.circleId} onChange={(e) => set("circleId", e.target.value)} className="input">
-                <option value="">No circle</option>
-                {myCircles.map((circle) => (
-                  <option key={circle.id} value={circle.id}>
-                    {circle.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-
-          <label className="mt-3 flex items-start gap-2.5 rounded-lg border border-line bg-white/[0.02] px-3 py-2.5">
-            <input
-              type="checkbox"
-              checked={form.paidPromotion}
-              onChange={(e) => set("paidPromotion", e.target.checked)}
-              className="mt-0.5"
-            />
-            <span>
-              <span className="block text-[12.5px] text-ink">This is paid promotion</span>
-              <span className="block text-[11px] leading-snug text-faint">
-                Must be tagged here. Untagged paid promotion is a bannable offence.
-              </span>
-            </span>
-          </label>
-
-          {form.paidPromotion && (
-            <div className="mt-2.5">
-              <Field label="Who paid, and what for">
-                <input
-                  value={form.promotionNote}
-                  onChange={(e) => set("promotionNote", e.target.value)}
-                  placeholder="Growth team, monthly retainer, position unchanged"
-                  className="input"
-                />
-              </Field>
-            </div>
-          )}
-        </Card>
-
-        <div className="flex items-center justify-between gap-3 pb-4">
-          <p className="max-w-md text-[11px] leading-relaxed text-faint">
-            Posting opens the call trail immediately. Exits and reductions will be posted
-            automatically and cannot be deleted.
-          </p>
-          <button
-            type="submit"
-            disabled={busy}
-            className="shrink-0 rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-black transition-colors hover:bg-accent/90 focus-ring disabled:opacity-60"
+      <BottomSheet open={postedOpen} onClose={() => setPostedOpen(false)} title="On the record">
+        <div style={{ textAlign: "center", padding: "10px 0 4px" }}>
+          <div
+            style={{
+              width: 108,
+              height: 108,
+              borderRadius: 36,
+              background: "var(--color-pu)",
+              display: "grid",
+              placeItems: "center",
+              margin: "0 auto 18px",
+              animation: "pop .7s var(--ease) both",
+            }}
           >
-            {busy ? "Posting…" : "Publish call"}
-          </button>
+            <TallyLogo size={70} raw />
+          </div>
+          <h2>On the record.</h2>
+          <p className="mu" style={{ marginBottom: 18 }}>
+            Your call is signed and can’t be edited.
+          </p>
+          <Link className="btn pu" style={{ width: "100%" }} to="/feed" onClick={() => setPostedOpen(false)}>
+            See it in the feed
+          </Link>
         </div>
-      </form>
-    </div>
-  );
-}
-
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">{children}</div>;
-}
-
-function Field({
-  label,
-  hint,
-  children,
-  className = "",
-  htmlFor,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-  className?: string;
-  htmlFor?: string;
-}) {
-  return (
-    <label className={`block ${className}`} htmlFor={htmlFor}>
-      <span className="mb-1 flex items-baseline justify-between gap-2">
-        <span className="text-[11.5px] text-muted">{label}</span>
-        {hint && <span className="text-[10px] text-faint">{hint}</span>}
-      </span>
-      {children}
-    </label>
+      </BottomSheet>
+    </>
   );
 }

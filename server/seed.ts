@@ -26,7 +26,7 @@ const TOKENS = {
   PENGU: { mint: "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv", name: "Pudgy Penguins", price: 0.0312, liq: 30_100_000 },
   POPCAT: { mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", name: "Popcat", price: 1.281, liq: 20_800_000 },
   MEW: { mint: "MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5", name: "cat in a dogs world", price: 0.00912, liq: 15_700_000 },
-  TNSR: { mint: "HqwYxgJUvvMwDbsjRZQ8eGxq7sSk3DS7J7GdqYtwb9dW", name: "Tensor", price: 0.551, liq: 6_200_000 },
+  TNSR: { mint: "TNSRxcUxoT9xBG3de7PiJyTDYu7kskLqcpddxnEJAS6", name: "Tensor", price: 0.551, liq: 6_200_000 },
 } as const;
 
 type Ticker = keyof typeof TOKENS;

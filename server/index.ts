@@ -11,6 +11,7 @@ import { rankFeed } from "./domain/rank.ts";
 import { canClaimPacket, clampToPool, remainingPacketAmount } from "./domain/packets.ts";
 import type { Call, Identity } from "./domain/types.ts";
 import { fetchPrices, fetchQuote } from "./solana/prices.ts";
+import { cachedTokenMetadata, getTokenMetadata, knownSymbolMints, knownTokenMints, syncTokenMetadata } from "./solana/tokenMetadata.ts";
 import { consumeNonce, isValidAddress, issueNonce, verifySignature } from "./solana/wallets.ts";
 import { settleClaim, getEscrowAddress, getEscrowBalance } from "./solana/settlement.ts";
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -1325,6 +1326,47 @@ app.get("/api/reserve/proof", async (c) => {
     items: escrowProofs.filter(Boolean),
     note: "Each packet has its own escrow wallet. Claims are settled from escrow — no central reserve.",
   });
+});
+
+/* --------------------------------- tokens -------------------------------- */
+
+/* ---------------------------- token metadata ------------------------------- */
+
+app.get("/api/token-metadata", async (c) => {
+  const queryMints = (c.req.query("mints") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const registryMints = q.tokens().map((t) => t.mint);
+  const mints = [...new Set([...queryMints, ...knownTokenMints(registryMints)])];
+  const items = await getTokenMetadata(mints);
+  const byMint: Record<string, (typeof items)[number]> = {};
+  const bySymbol: Record<string, (typeof items)[number]> = {};
+  for (const m of items) byMint[m.mint] = m;
+  // Key symbols by repo spelling (not upstream symbol) so e.g. WIF finds its
+  // mint's logo even when an API lists it as `$WIF`.
+  for (const [sym, mint] of Object.entries(knownSymbolMints())) {
+    const m = byMint[mint];
+    if (m) bySymbol[sym] = m;
+    else {
+      const cached = cachedTokenMetadata([mint])[0];
+      if (cached) bySymbol[sym] = cached;
+    }
+  }
+  // Supplement with upstream symbol names too, without overwriting repo spelling.
+  for (const m of items) {
+    if (m.symbol && !bySymbol[m.symbol.toUpperCase()]) bySymbol[m.symbol.toUpperCase()] = m;
+  }
+  return c.json({ items, byMint, bySymbol });
+});
+
+app.post("/api/token-metadata/refresh", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const extra = Array.isArray(body.mints) ? body.mints.map(String) : [];
+  const registryMints = q.tokens().map((t) => t.mint);
+  const mints = [...new Set([...extra, ...knownTokenMints(registryMints)])];
+  const synced = await syncTokenMetadata(mints);
+  return c.json({ synced, items: await getTokenMetadata(mints, 0) });
 });
 
 /* --------------------------------- tokens -------------------------------- */

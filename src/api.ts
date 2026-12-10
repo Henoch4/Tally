@@ -145,6 +145,16 @@ export interface Packet {
   perSlot: number;
 }
 
+export interface TokenMeta {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  iconUrl: string | null;
+  verified: boolean;
+  source: string | null;
+  updatedAt: number;
+}
+
 export interface Profile {
   id: string;
   handle: string;
@@ -214,6 +224,26 @@ export const api = {
       `/api/feed?cursor=${cursor ?? ""}&limit=${limit}`,
     ),
   call: (id: string) => jsonFetch<CallView & { updates: Update[] }>(`/api/calls/${id}`),
+  createCall: (payload: {
+    tokenMint: string;
+    tokenSymbol: string;
+    tokenName: string;
+    entryPriceUsd: number;
+    invalidationPriceUsd: number;
+    targetPriceUsd: number | null;
+    sizeBand: SizeBand;
+    horizon: Horizon;
+    thesis: string;
+    visibility: "public" | "circle" | "private";
+    circleId: string | null;
+    liquidityUsd: number;
+    paidPromotion: boolean;
+    promotionNote: string | null;
+  }) =>
+    jsonFetch<{ call: Call }>("/api/calls", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   circles: () => jsonFetch<{ items: Circle[] }>("/api/circles"),
   circle: (slug: string) =>
     jsonFetch<{
@@ -257,6 +287,19 @@ export const api = {
       body: JSON.stringify({ answer, request_id: requestId }),
     }),
   tokens: () => jsonFetch<{ items: { id: string; mint: string; symbol: string; decimals: number; isActive: boolean; reserveBalance: number }[] }>("/api/tokens"),
+
+  tokenMetadata: () =>
+    jsonFetch<{
+      items: TokenMeta[];
+      byMint: { [key: string]: TokenMeta };
+      bySymbol: { [key: string]: TokenMeta };
+    }>("/api/token-metadata"),
+
+  refreshTokenMetadata: (mints?: string[]) =>
+    jsonFetch<{ synced: number; items: TokenMeta[] }>("/api/token-metadata/refresh", {
+      method: "POST",
+      body: JSON.stringify({ mints: mints ?? [] }),
+    }),
   createToken: (mint: string, symbol: string, decimals?: number) =>
     jsonFetch<{ id: string; mint: string; symbol: string; decimals: number; isActive: boolean; reserveBalance: number }>(
       "/api/tokens",

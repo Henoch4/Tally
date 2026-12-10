@@ -1,0 +1,575 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { api, type TokenMeta } from "../api.ts";
+
+/* ── Deterministic color palettes ── */
+const HANDLE_PALETTE: [string, string][] = [
+  ["#8B5CF6", "#C084FC"],
+  ["#F59E0B", "#FCD34D"],
+  ["#10B981", "#6EE7B7"],
+  ["#EF4444", "#FDA4AF"],
+  ["#3B82F6", "#93C5FD"],
+  ["#EC4899", "#F9A8D4"],
+];
+
+const TOKEN_PALETTE: Record<string, [string, string]> = {
+  SOL: ["#14F195", "#9945FF"],
+  JUP: ["#C7F284", "#38BDF8"],
+  ORCA: ["#FFD15C", "#FF8A5C"],
+  BONK: ["#FFA23A", "#FF5D5D"],
+  WIF: ["#E3B99B", "#9C7660"],
+  PYTH: ["#A78BFA", "#6366F1"],
+  RAY: ["#5AC4BE", "#C200FB"],
+};
+
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+export function TallyLogo({ size = 36, raw = false }: { size?: number; raw?: boolean }) {
+  if (raw) {
+    return (
+      <svg width={size} height={size} viewBox="12 20 84 60" aria-hidden="true">
+        <g stroke="#fff" strokeWidth="10" strokeLinecap="round">
+          <path d="M26 28v44M42 28v44M58 28v44M74 28v44" />
+        </g>
+        <path d="M16 64L90 34" stroke="#C6FF3D" strokeWidth="10" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+      <rect width="100" height="100" rx="30" fill="#7B4DFF" />
+      <g stroke="#fff" strokeWidth="10" strokeLinecap="round">
+        <path d="M26 27v46M42 27v46M58 27v46M74 27v46" />
+      </g>
+      <path d="M14 66L90 34" stroke="#C6FF3D" strokeWidth="10" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function Avatar({ handle, size = 40 }: { handle: string; size?: number }) {
+  const clean = handle.replace(/^@/, "") || "a";
+  const [c1, c2] = HANDLE_PALETTE[hashStr(clean) % HANDLE_PALETTE.length]!;
+  return (
+    <span
+      className="av"
+      style={{
+        width: size,
+        height: size,
+        fontSize: size * 0.42,
+        background: `linear-gradient(135deg,${c1},${c2})`,
+      }}
+    >
+      {(clean[0] ?? "A").toUpperCase()}
+    </span>
+  );
+}
+
+/* Shared token-metadata cache (keyed by mint; symbol index built server-side). */
+let tokenMetaByMint: Record<string, TokenMeta> = {};
+let tokenMetaBySymbol: Record<string, TokenMeta> = {};
+let tokenMetaPromise: Promise<void> | null = null;
+const tokenSubscribers = new Set<() => void>();
+
+function notifyTokenSubscribers() {
+  tokenSubscribers.forEach((fn) => fn());
+}
+
+export function loadTokenMeta(): Promise<void> {
+  if (!tokenMetaPromise) {
+    tokenMetaPromise = api
+      .tokenMetadata()
+      .then((res) => {
+        tokenMetaByMint = res.byMint ?? {};
+        tokenMetaBySymbol = res.bySymbol ?? {};
+        notifyTokenSubscribers();
+      })
+      .catch(() => {
+        tokenMetaPromise = null; // retry on next mount
+      });
+  }
+  return tokenMetaPromise;
+}
+
+export function TokenBadge({
+  symbol,
+  size = 36,
+  mint,
+  iconUrl,
+}: {
+  symbol: string;
+  size?: number;
+  mint?: string;
+  iconUrl?: string;
+}) {
+  const sym = symbol.toUpperCase();
+  const [c1, c2] =
+    TOKEN_PALETTE[sym] ?? HANDLE_PALETTE[hashStr(sym) % HANDLE_PALETTE.length]!;
+  const [, forceRender] = useState(0);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [lastIcon, setLastIcon] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sub = () => forceRender((n) => n + 1);
+    tokenSubscribers.add(sub);
+    void loadTokenMeta();
+    return () => {
+      tokenSubscribers.delete(sub);
+    };
+  }, []);
+
+  const meta =
+    (mint ? tokenMetaByMint[mint] : undefined) ??
+    tokenMetaBySymbol[sym] ??
+    undefined;
+  const icon = iconUrl ?? meta?.iconUrl ?? null;
+
+  // Reset error when the resolved icon changes (e.g. metadata arrives async).
+  if (icon !== lastIcon) {
+    setLastIcon(icon);
+    if (imgFailed) setImgFailed(false);
+  }
+
+  const showImage = !!icon && !imgFailed;
+
+  return (
+    <span
+      className="tk"
+      style={{
+        width: size,
+        height: size,
+        fontSize: size * 0.31,
+        background: showImage ? "transparent" : `linear-gradient(135deg,${c1},${c2})`,
+        overflow: "hidden",
+      }}
+    >
+      {showImage ? (
+        <img
+          src={icon!}
+          alt=""
+          aria-hidden="true"
+          width={size}
+          height={size}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%", display: "block" }}
+        />
+      ) : (
+        sym.slice(0, 4)
+      )}
+    </span>
+  );
+}
+
+export function DeltaBadge({ pl, flash }: { pl: number; flash?: "g" | "r" | null }) {
+  const up = pl >= 0;
+  return (
+    <span className={`d ${up ? "g" : "l"}${flash === "g" ? " tkg" : flash === "r" ? " tkr" : ""}`}>
+      {up ? "▲" : "▼"} {Math.abs(pl).toFixed(1)}%
+      <small>since call</small>
+    </span>
+  );
+}
+
+export function computeRiskPct(entry: number, current: number, stop: number, target: number | null): { risk: number; now: number } {
+  const riskDist = entry > 0 ? Math.abs(entry - stop) / entry : 0.2;
+  const risk = Math.max(8, Math.min(92, Math.round(riskDist * 220)));
+  const hi = target && target > stop ? target : entry * 1.4;
+  const lo = stop;
+  const span = Math.max(1e-9, hi - lo);
+  const now = Math.max(4, Math.min(96, Math.round(((current - lo) / span) * 100)));
+  return { risk, now };
+}
+
+export function RiskBarProto({
+  entry,
+  current,
+  stop,
+  target,
+}: {
+  entry: number;
+  current: number;
+  stop: number;
+  target: number | null;
+}) {
+  const { risk, now } = computeRiskPct(entry, current, stop, target);
+  return (
+    <>
+      <div className="bar" role="img" aria-label={`Risk ${risk} of 100, now ${now}`}>
+        <i style={{ width: `${risk}%` }} />
+        <b style={{ left: `${now}%` }} />
+      </div>
+      <div className="cap">
+        <span>Risk {risk}/100</span>
+        <span>Now {now}</span>
+      </div>
+    </>
+  );
+}
+
+function seededRand(seed: number) {
+  let s = Math.max(1, seed % 2147483647);
+  return () => ((s = (s * 16807) % 2147483647) / 2147483647);
+}
+
+export function CallChart({
+  id,
+  symbol,
+  plPct,
+  targetLabel,
+  width = 380,
+  height = 170,
+  scrubbable = false,
+}: {
+  id: string;
+  symbol: string;
+  plPct: number;
+  targetLabel: string;
+  width?: number;
+  height?: number;
+  scrubbable?: boolean;
+}) {
+  const gradId = useId().replace(/:/g, "");
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [scrubPt, setScrubPt] = useState<{ x: number; y: number; pct: number; day: number } | null>(null);
+
+  const N = 40;
+  const up = plPct >= 0;
+  const Y = (v: number) => height - 20 - (v / 100) * (height - 40);
+  const r = seededRand(hashStr(id) * 131 + 7);
+  let v = 44;
+  const pts: [number, number][] = [];
+  const vals: number[] = [];
+  for (let i = 0; i < N; i++) {
+    v += (r() - 0.5) * 9 + ((up ? 64 : 34) - v) * (i / N) * 0.12;
+    v = Math.max(22, Math.min(80, v));
+    vals.push(v);
+    pts.push([10 + (i / (N - 1)) * (width - 34), Y(v)]);
+  }
+
+  const d = pts.map((q, i) => (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1)).join("");
+  const last = pts[pts.length - 1]!;
+  const entryPt = pts[9]!;
+  const col = up ? "#2DD36F" : "#FF5468";
+
+  const handlePointer = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!scrubbable || !svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    const sc = Math.max(rect.width / width, rect.height / height);
+    const vL = width - rect.width / sc;
+    const vx = (ev.clientX - rect.left) / sc + vL;
+    let bestIdx = 0;
+    let bestDist = 1e9;
+    pts.forEach((q, j) => {
+      const dist = Math.abs(q[0] - vx);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = j;
+      }
+    });
+    const q = pts[bestIdx]!;
+    const e = (vals[vals.length - 1] ?? 44) - (vals[9] ?? 44);
+    const den = Math.abs(e) < 3 ? 3 : e;
+    const pc = plPct * (((vals[bestIdx] ?? 44) - (vals[9] ?? 44)) / den);
+    setScrubPt({ x: q[0], y: q[1], pct: pc, day: bestIdx + 1 });
+  };
+
+  return (
+    <div className="ch" data-scrub={scrubbable ? "" : undefined} style={{ height }}>
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="xMaxYMid slice"
+        role="img"
+        aria-label={`${symbol} price since call, ${up ? "up" : "down"} ${Math.abs(plPct).toFixed(1)} percent`}
+        onPointerMove={handlePointer}
+        onPointerDown={handlePointer}
+        onPointerLeave={() => scrubbable && setScrubPt(null)}
+        onPointerUp={() => scrubbable && setScrubPt(null)}
+        onPointerCancel={() => scrubbable && setScrubPt(null)}
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor={col} stopOpacity=".3" />
+            <stop offset="1" stopColor={col} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <line x1="0" x2={width} y1={Y(88)} y2={Y(88)} stroke="#2DD36F" strokeDasharray="3 5" opacity=".55" />
+        <line x1="0" x2={width} y1={Y(12)} y2={Y(12)} stroke="#FF5468" strokeDasharray="3 5" opacity=".55" />
+        <text x={width - 10} textAnchor="end" y={Y(88) - 6} fontSize="11" fontWeight="700" fill="#8e8e99">
+          {targetLabel}
+        </text>
+        <text x={width - 10} textAnchor="end" y={Y(12) - 6} fontSize="11" fontWeight="700" fill="#8e8e99">
+          Invalidation
+        </text>
+        <path d={`${d}L${last[0]} ${height}L10 ${height}Z`} fill={`url(#${gradId})`} />
+        <path
+          className="cl"
+          pathLength={1}
+          d={d}
+          fill="none"
+          stroke={col}
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx={entryPt[0]} cy={entryPt[1]} r="5" fill="#fff" stroke="#7B4DFF" strokeWidth="3" />
+        <circle className="pulse" cx={last[0]} cy={last[1]} r="6" fill="none" stroke={col} strokeWidth="2" />
+        <circle cx={last[0]} cy={last[1]} r="5" fill={col} />
+        {scrubbable && scrubPt && (
+          <g style={{ pointerEvents: "none" }}>
+            <line x1={scrubPt.x} x2={scrubPt.x} y1={0} y2={height} stroke="#fff" strokeOpacity=".3" />
+            <circle cx={scrubPt.x} cy={scrubPt.y} r="6" fill="#fff" stroke={col} strokeWidth="3" />
+            <text
+              x={Math.max(18, Math.min(width - 140, scrubPt.x - 50))}
+              y={16}
+              fontSize="13"
+              fontWeight="800"
+              fill="#fff"
+            >
+              {scrubPt.pct >= 0 ? "+" : "−"}
+              {Math.abs(scrubPt.pct).toFixed(1)}% · day {scrubPt.day}
+            </text>
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+}
+
+export function BottomSheet({
+  open,
+  onClose,
+  title = "Dialog",
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title?: string;
+  children: ReactNode;
+}) {
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const first = sheetRef.current?.querySelector<HTMLElement>("button,a,input");
+    first?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      prev?.focus?.();
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+  return (
+    <div
+      className="scrim"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={sheetRef} className="sheet" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="grab" />
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const WALLETS = [
+  { name: "Phantom", color: "#AB9FF2" },
+  { name: "Solflare", color: "#FFD33D" },
+  { name: "Backpack", color: "#E33E3F" },
+];
+
+export function WalletModal({
+  open,
+  onClose,
+  onSuccess,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const { connect, select, wallets, publicKey, wallet } = useWallet();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [showDev, setShowDev] = useState(false);
+  const [devAddr, setDevAddr] = useState("");
+  const [devSig, setDevSig] = useState("");
+
+  async function handlePick(name: string) {
+    setBusy(true);
+    setErr(null);
+    try {
+      const adapter = wallets.find((w) => w.adapter.name.toLowerCase().includes(name.toLowerCase()));
+      if (adapter) {
+        select(adapter.adapter.name);
+      }
+      await connect();
+      const addr = publicKey?.toString();
+      if (!addr) {
+        setErr(`${name} connected — click again or sign nonce to link.`);
+        setBusy(false);
+        return;
+      }
+      const nonceRes = await api.walletNonce(addr);
+      const signer = wallet?.adapter as unknown as { signMessage?: (msg: Uint8Array) => Promise<Uint8Array> };
+      if (!signer?.signMessage) {
+        throw new Error(`${name} does not support message signing in this browser.`);
+      }
+      const signed = await signer.signMessage(new TextEncoder().encode(nonceRes.message));
+      const b64 = btoa(Array.from(new Uint8Array(signed)).map((b) => String.fromCharCode(b)).join(""));
+      await api.walletLink(addr, b64);
+      onSuccess();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : `Could not connect ${name}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDevLink() {
+    if (!devAddr.trim() || !devSig.trim()) {
+      setErr("Address and signature are required.");
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.walletLink(devAddr.trim(), devSig.trim());
+      onSuccess();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Wallet link failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <BottomSheet open={open} onClose={onClose} title="Connect a wallet">
+      <h2>Connect a wallet</h2>
+      <p className="mu">You sign every action. Tally never holds your keys.</p>
+      {WALLETS.map((w) => {
+        const detected = wallets.some((x) => x.adapter.name.toLowerCase().includes(w.name.toLowerCase()));
+        return (
+          <button
+            key={w.name}
+            type="button"
+            className="wl pr"
+            disabled={busy}
+            onClick={() => handlePick(w.name)}
+          >
+            <i style={{ background: w.color }} />
+            {w.name}
+            <span className="mu" style={{ marginLeft: "auto", fontWeight: 600 }}>
+              {detected ? "Detected" : "Install / Connect"}
+            </span>
+          </button>
+        );
+      })}
+      {err && (
+        <p className="l" style={{ fontSize: 13, marginTop: 12 }}>
+          {err}
+        </p>
+      )}
+      <div style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="mu"
+          style={{ background: "none", border: 0, cursor: "pointer", fontSize: 13, textDecoration: "underline" }}
+          onClick={() => setShowDev((s) => !s)}
+        >
+          {showDev ? "Hide dev signature" : "Dev mode: manual signature"}
+        </button>
+        {showDev && (
+          <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+            <input
+              className="fld"
+              placeholder="Base58 Solana address"
+              value={devAddr}
+              onChange={(e) => setDevAddr(e.target.value)}
+            />
+            <input
+              className="fld"
+              placeholder="Base64 signature of nonce"
+              value={devSig}
+              onChange={(e) => setDevSig(e.target.value)}
+            />
+            <button type="button" className="btn pu sm" disabled={busy} onClick={handleDevLink}>
+              {busy ? "Linking…" : "Link wallet (dev)"}
+            </button>
+          </div>
+        )}
+      </div>
+      <button type="button" className="btn dk" onClick={onClose} style={{ width: "100%", marginTop: 14 }}>
+        Cancel
+      </button>
+    </BottomSheet>
+  );
+}
+
+export function Splash({ onDone }: { onDone: () => void }) {
+  const [out, setOut] = useState(false);
+
+  useEffect(() => {
+    const finish = () => {
+      setOut(true);
+      setTimeout(onDone, 850);
+    };
+    const reduced = window.matchMedia("(prefers-reduced-motion:reduce)").matches;
+    const t = setTimeout(finish, reduced ? 900 : 2300);
+    const onKey = (e: KeyboardEvent) => {
+      if (["Enter", "Escape", " "].includes(e.key)) finish();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onDone]);
+
+  return (
+    <div
+      id="splash"
+      className={out ? "out" : ""}
+      role="status"
+      aria-label="Loading Tally"
+      onClick={() => {
+        setOut(true);
+        setTimeout(onDone, 850);
+      }}
+    >
+      <svg viewBox="12 20 84 60" aria-hidden="true">
+        <g stroke="#fff">
+          <path pathLength={1} style={{ "--i": 0 } as React.CSSProperties} d="M26 28v44" />
+          <path pathLength={1} style={{ "--i": 1 } as React.CSSProperties} d="M42 28v44" />
+          <path pathLength={1} style={{ "--i": 2 } as React.CSSProperties} d="M58 28v44" />
+          <path pathLength={1} style={{ "--i": 3 } as React.CSSProperties} d="M74 28v44" />
+        </g>
+        <path pathLength={1} style={{ "--i": 6 } as React.CSSProperties} stroke="#C6FF3D" d="M16 64L90 34" />
+      </svg>
+      <div className="w" aria-hidden="true">
+        {["t", "a", "l", "l", "y"].map((ch, i) => (
+          <span key={ch + i} style={{ "--i": i } as React.CSSProperties}>
+            {ch}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
