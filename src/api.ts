@@ -237,6 +237,13 @@ export const api = {
   packets: () => jsonFetch<{ items: Packet[]; myClaims: any[] }>("/api/packets"),
   joinCircle: (slug: string) =>
     jsonFetch<{ joined: boolean; note?: string | null }>(`/api/circles/${slug}/join`, { method: "POST" }),
+  checkoutCircle: (slug: string) =>
+    jsonFetch<{ id: string; priceUsd: number; currency: string }>(`/api/circles/${slug}/checkout`, { method: "POST" }),
+  confirmCircleCheckout: (slug: string, subscriptionId: string, signature: string) =>
+    jsonFetch<{ joined: boolean; note?: string | null }>(`/api/circles/${slug}/checkout/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ subscriptionId, signature }),
+    }),
   claim: (id: string, answer?: string, requestId?: string) =>
     jsonFetch<{
       claimed: number;

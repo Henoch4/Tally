@@ -177,6 +177,17 @@ export interface CircleJoinRequest {
   resolvedBy: string | null;
 }
 
+export interface CircleSubscription {
+  id: string;
+  circleId: string;
+  identityId: string;
+  priceUsd: number;
+  status: "pending" | "active" | "cancelled";
+  createdAt: number;
+  updatedAt: number;
+  txHash: string | null;
+}
+
 export interface Follow {
   followerId: string;
   followeeId: string;

@@ -9,6 +9,11 @@ export default function CircleDetail() {
   const { data, loading, error, reload } = useAsync(() => api.circle(slug!), [slug]);
   const [joining, setJoining] = useState(false);
   const [joinNote, setJoinNote] = useState<string | null>(null);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutSignature, setCheckoutSignature] = useState("");
+  const [walletAddress, setWalletAddress] = useState("");
 
   if (loading) return <Spinner label="Loading circle" />;
   if (error || !data) {
@@ -18,6 +23,10 @@ export default function CircleDetail() {
   const { circle, members, calls, alpha, leaderboard, record, isMember } = data;
 
   const join = async () => {
+    if (circle.paid) {
+      setCheckoutOpen(true);
+      return;
+    }
     setJoining(true);
     setJoinNote(null);
     try {
@@ -28,6 +37,25 @@ export default function CircleDetail() {
       setJoinNote(err instanceof Error ? err.message : "could not join");
     } finally {
       setJoining(false);
+    }
+  };
+
+  const confirmCheckout = async () => {
+    setCheckoutLoading(true);
+    setCheckoutError(null);
+    try {
+      const checkout = await api.checkoutCircle(circle.slug);
+      const confirmed = await api.confirmCircleCheckout(circle.slug, checkout.id, checkoutSignature);
+      if (confirmed.joined) {
+        reload();
+        setCheckoutOpen(false);
+      } else {
+        setCheckoutError(confirmed.note ?? "Checkout failed.");
+      }
+    } catch (err) {
+      setCheckoutError(err instanceof Error ? err.message : "Checkout failed.");
+    } finally {
+      setCheckoutLoading(false);
     }
   };
 
@@ -169,6 +197,70 @@ export default function CircleDetail() {
           </Card>
         </aside>
       </div>
+
+      {/* Checkout dialog */}
+      {checkoutOpen && circle.paid && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setCheckoutOpen(false)} />
+          <div className="relative w-full max-w-md p-6 rounded-xl bg-surface border border-line">
+            <div className="flex items-start justify-between mb-6">
+              <h2 className="text-[16px] font-semibold text-ink">Join {circle.name}</h2>
+              <button
+                onClick={() => setCheckoutOpen(false)}
+                className="rounded-md p-1.5 text-muted hover:bg-surface hover:text-ink"
+              >
+                <span className="sr-only">Close</span>
+                <span className="w-5 h-5 text-muted" aria-hidden="true">✕</span>
+              </button>
+            </div>
+            <div className="mt-4 space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-[14px] font-semibold text-ink">Circle price</span>
+                  <span className="num text-[14px] font-semibold text-accent">{circle.priceUsd}</span>
+                </div>
+                <p className="text-[11px] text-muted">
+                  Claim fees are paid from your linked wallet. Connect a wallet first.
+                </p>
+              </div>
+              {checkoutError && (
+                <p className="text-[11px] text-danger">{checkoutError}</p>
+              )}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-medium text-ink mb-1.5">
+                  Wallet address
+                </label>
+                <input
+                  type="text"
+                  value={walletAddress}
+                  onChange={(e) => setWalletAddress(e.target.value)}
+                  placeholder="Your wallet address"
+                  className="rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink focus-ring"
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="block text-[11px] font-medium text-ink mb-1.5">
+                  Signature
+                </label>
+                <input
+                  type="text"
+                  value={checkoutSignature}
+                  onChange={(e) => setCheckoutSignature(e.target.value)}
+                  placeholder="Wallet signature"
+                  className="rounded-md border border-line bg-raised px-2.5 py-1.5 text-[12px] text-ink focus-ring"
+                />
+              </div>
+              <button
+                onClick={confirmCheckout}
+                disabled={checkoutLoading}
+                className="w-full rounded-lg bg-ink px-3 py-2 text-[12.5px] font-medium text-black transition-colors hover:bg-white focus-ring disabled:opacity-60"
+              >
+                {checkoutLoading ? "Claiming…" : "Join Circle"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

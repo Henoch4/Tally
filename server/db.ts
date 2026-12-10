@@ -8,6 +8,7 @@ import type {
   CircleInvite,
   CircleJoinRequest,
   CircleMember,
+  CircleSubscription,
   Follow,
   Identity,
   IndexerState,
@@ -205,6 +206,10 @@ export function migrate(): void {
   db.exec("CREATE INDEX IF NOT EXISTS join_requests_circle ON circle_join_requests(circle_id)");
   db.exec("CREATE INDEX IF NOT EXISTS join_requests_identity ON circle_join_requests(identity_id)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS join_requests_unique ON circle_join_requests(circle_id, identity_id) WHERE status = 'pending'");
+  db.exec("CREATE TABLE IF NOT EXISTS circle_subscriptions (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL REFERENCES circles(id) ON DELETE CASCADE, identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE, price_usd REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, tx_hash TEXT)");
+  db.exec("CREATE INDEX IF NOT EXISTS circle_subscriptions_circle ON circle_subscriptions(circle_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS circle_subscriptions_identity ON circle_subscriptions(identity_id)");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS circle_subscriptions_unique ON circle_subscriptions(circle_id, identity_id)");
   db.exec("CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint)");
 }
 
@@ -395,6 +400,19 @@ function toCircleJoinRequest(r: any): CircleJoinRequest {
   };
 }
 
+function toCircleSubscription(r: any): CircleSubscription {
+  return {
+    id: r.id,
+    circleId: r.circle_id,
+    identityId: r.identity_id,
+    priceUsd: r.price_usd,
+    status: r.status as "pending" | "active" | "cancelled",
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    txHash: r.tx_hash,
+  };
+}
+
 /* ------------------------------ queries ------------------------------ */
 
 export const q = {
@@ -492,6 +510,18 @@ export const q = {
     const r = db.query("SELECT * FROM circle_invites WHERE code = ?").get(code);
     return r ? toCircleInvite(r) : null;
   },
+  circleSubscription: (id: string): CircleSubscription | null => {
+    const r = db.query("SELECT * FROM circle_subscriptions WHERE id = ?").get(id);
+    return r ? toCircleSubscription(r) : null;
+  },
+  circleSubscriptionByCircleAndIdentity: (circleId: string, identityId: string): CircleSubscription | null => {
+    const r = db.query("SELECT * FROM circle_subscriptions WHERE circle_id = ? AND identity_id = ?").get(circleId, identityId);
+    return r ? toCircleSubscription(r) : null;
+  },
+  circleSubscriptionsByCircle: (circleId: string): CircleSubscription[] =>
+    db.query("SELECT * FROM circle_subscriptions WHERE circle_id = ? ORDER BY created_at DESC").all(circleId).map(toCircleSubscription),
+  circleSubscriptionsByIdentity: (identityId: string): CircleSubscription[] =>
+    db.query("SELECT * FROM circle_subscriptions WHERE identity_id = ? ORDER BY created_at DESC").all(identityId).map(toCircleSubscription),
   joinRequests: (circleId: string): CircleJoinRequest[] =>
     db
       .query("SELECT * FROM circle_join_requests WHERE circle_id = ? ORDER BY created_at DESC")
@@ -563,6 +593,13 @@ export const cmd = {
   ),
   updateCircleJoinRequest: db.prepare(
     `UPDATE circle_join_requests SET status = ?, resolved_at = ?, resolved_by = ? WHERE id = ? AND status = 'pending'`
+  ),
+  insertCircleSubscription: db.prepare(
+    `INSERT INTO circle_subscriptions (id, circle_id, identity_id, price_usd, status, created_at, updated_at, tx_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ),
+  updateCircleSubscription: db.prepare(
+    `UPDATE circle_subscriptions SET status = ?, updated_at = ?, tx_hash = ? WHERE id = ?`
   ),
   insertFollow: db.prepare(
     `INSERT OR REPLACE INTO follows (follower_id, followee_id, mirror_alerts, created_at) VALUES (?, ?, ?, ?)`,

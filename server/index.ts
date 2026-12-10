@@ -569,6 +569,76 @@ app.post("/api/circles/:slug/join", rateLimit("general"), async (c) => {
   return c.json({ joined: true, note: joined === "already" ? "You are already a member." : null });
 });
 
+app.post("/api/circles/:slug/checkout", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+  if (!circle.paid) return c.json({ error: "circle is not paid" }, 400);
+  if (q.members(circle.id).some((m) => m.identityId === me.id)) {
+    return c.json({ joined: true, note: "You are already a member." });
+  }
+
+  const existing = q.circleSubscriptionByCircleAndIdentity(circle.id, me.id);
+  if (existing && existing.status === "pending") {
+    return c.json({ id: existing.id, priceUsd: circle.priceUsd, currency: "SOL" });
+  }
+
+  const subscriptionId = rid("sub");
+  cmd.insertCircleSubscription.run(
+    subscriptionId,
+    circle.id,
+    me.id,
+    circle.priceUsd,
+    "pending",
+    Date.now(),
+    Date.now(),
+    null
+  );
+  return c.json({ id: subscriptionId, priceUsd: circle.priceUsd, currency: "SOL" });
+});
+
+app.post("/api/circles/:slug/checkout/confirm", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const circle = q.circleBySlug(c.req.param("slug"));
+  if (!circle) return c.json({ error: "not found" }, 404);
+  if (!circle.paid) return c.json({ error: "circle is not paid" }, 400);
+
+  const body = await c.req.json().catch(() => ({}));
+  const subscriptionId = String(body.subscriptionId ?? "");
+  const signature = String(body.signature ?? "");
+
+  const subscription = q.circleSubscription(subscriptionId);
+  if (!subscription || subscription.circleId !== circle.id || subscription.identityId !== me.id) {
+    return c.json({ error: "subscription not found" }, 404);
+  }
+  if (subscription.status !== "pending") {
+    return c.json({ error: "subscription already processed" }, 400);
+  }
+
+  const claimerWallet = q.wallets(me.id).find((w) => w.verifiedAt !== null);
+  if (!claimerWallet) {
+    return c.json({ error: "no verified wallet linked" }, 400);
+  }
+
+  const message = `tally:circle-subscription:${subscriptionId}:${circle.id}:${circle.priceUsd}`;
+  if (!verifySignature(claimerWallet.address, message, signature)) {
+    return c.json({ error: "invalid signature" }, 400);
+  }
+
+  const joined = db.transaction(() => {
+    if (q.members(circle.id).some((m) => m.identityId === me.id)) return "already" as const;
+    if (q.members(circle.id).length >= circle.memberCap) return "full" as const;
+    cmd.insertMember.run(circle.id, me.id, "member", Date.now());
+    cmd.updateCircleSubscription.run("active", Date.now(), null, subscriptionId);
+    return "joined" as const;
+  })();
+
+  if (joined === "full") return c.json({ joined: false, note: "This circle is full." });
+  return c.json({ joined: true });
+});
+
 app.post("/api/circles/:slug/invite", rateLimit("general"), async (c) => {
   const me = requireIdentity(c);
   if (!isIdentity(me)) return me;
