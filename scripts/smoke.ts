@@ -6,7 +6,7 @@
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 
-const BASE = process.env.BASE ?? "http://127.0.0.1:3014";
+const BASE = process.env.BASE ?? "http://127.0.0.1:3021";
 
 let cookie = "";
 let pass = 0;
@@ -426,22 +426,19 @@ const createTok = await req("/api/tokens", {
   method: "POST",
   body: JSON.stringify({ mint: "9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", symbol: "TEST", decimals: 9 }),
 });
-ok("create token accepted", createTok.status === 200 || createTok.status === 409, JSON.stringify(createTok.body).slice(0, 160));
+ok("create token requires admin (fail-closed)", createTok.status === 403, JSON.stringify(createTok.body).slice(0, 160));
 
 const dupTok = await req("/api/tokens", {
   method: "POST",
   body: JSON.stringify({ mint: "9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", symbol: "TEST", decimals: 9 }),
 });
-ok("duplicate mint rejected", dupTok.status === 409, String(dupTok.status));
+ok("token mutation blocked for non-admin", dupTok.status === 403, String(dupTok.status));
 
 const delTok = await req("/api/tokens/9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", { method: "DELETE" });
-ok("delete token 200", delTok.status === 200 || delTok.status === 404, String(delTok.status));
+ok("delete token requires admin", delTok.status === 403, String(delTok.status));
 
-const dupCreate = await req("/api/tokens", {
-  method: "POST",
-  body: JSON.stringify({ mint: "9AvGrqvwmnChS9YumZChSR8kVnMf5WuPtAY6fY1K3r5X", symbol: "TEST", decimals: 9 }),
-});
-ok("re-create after delete 200", dupCreate.status === 200, JSON.stringify(dupCreate.body).slice(0, 160));
+const indexerStop = await req("/api/indexer/stop", { method: "POST" });
+ok("indexer stop requires admin", indexerStop.status === 403, String(indexerStop.status));
 
 /* --------------------------------- result -------------------------------- */
 console.log(`\n${pass} passed, ${fail} failed\n`);

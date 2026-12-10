@@ -76,6 +76,13 @@ function tokenBucket(refillPerWindow: number, windowMs: number) {
     }
 
     buckets.set(key, bucket);
+    // Opportunistically evict fully-refilled stale buckets so attacker-
+    // controlled keys cannot grow the map without bound.
+    if (buckets.size > 4096) {
+      for (const [k, b] of buckets) {
+        if (k !== key && now - b.lastRefill >= windowMs && b.tokens >= refillPerWindow) buckets.delete(k);
+      }
+    }
     return { allowed: false, remaining: 0 };
   };
 }
@@ -90,10 +97,15 @@ const rateLimiters = {
   general: tokenBucket(100, 60_000),    // 100 req/min
 };
 
-/** Rate limit middleware. `key` is the identity id or IP. */
+/** Rate limit middleware. Keyed by identity when authenticated. Unauthenticated
+ *  requests share one bucket unless TALLY_TRUST_PROXY=1, in which case the
+ *  first x-forwarded-for hop (set by our own proxy) is trusted. Never trust
+ *  the client-supplied header by default — it is trivially rotated. */
 function rateLimit(limiterName: keyof typeof rateLimiters) {
   return (c: any, next: any) => {
-    const key = c.get("identityId") ?? c.req.header("x-forwarded-for") ?? "anonymous";
+    const proxied =
+      process.env.TALLY_TRUST_PROXY === "1" ? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() : undefined;
+    const key = c.get("identityId") ?? proxied ?? "anonymous";
     const result = rateLimiters[limiterName](key);
     if (!result.allowed) {
       return c.json({ error: "rate limit exceeded", retryAfter: 60 }, 429);
@@ -165,6 +177,23 @@ function requireIdentity(c: any): Identity | Response {
 }
 
 const isIdentity = (v: Identity | Response): v is Identity => !(v instanceof Response);
+
+/** Operator allowlist for token registry and indexer controls. Fail-closed. */
+const ADMIN_IDENTITY_IDS = new Set(
+  (process.env.TALLY_ADMIN_IDENTITY_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+);
+
+function requireAdmin(c: any): Identity | Response {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  if (ADMIN_IDENTITY_IDS.size === 0) {
+    return c.json({ error: "admin not configured — set TALLY_ADMIN_IDENTITY_IDS" }, 403);
+  }
+  if (!ADMIN_IDENTITY_IDS.has(me.id)) {
+    return c.json({ error: "admin required" }, 403);
+  }
+  return me;
+}
 
 /** Anonymous identity for unauthenticated readers — canView will reject private/circle calls. */
 function anonIdentity(): Identity {
@@ -487,7 +516,7 @@ function circleRecord(circleId: string) {
       (call) =>
         memberIds.has(call.authorId) &&
         call.status !== "open" &&
-        (call.visibility === "public" || call.circleId === circleId),
+        call.visibility === "public" || (call.visibility === "circle" && call.circleId === circleId),
     );
   return computeTrackRecord(all);
 }
@@ -649,10 +678,20 @@ app.post("/api/circles/:slug/invite", rateLimit("general"), async (c) => {
     return c.json({ error: "not a member" }, 403);
   }
   const body = await c.req.json().catch(() => ({}));
-  const maxUses = Number(body.maxUses ?? 1);
-  const expiresInH = Number(body.expiresInH ?? 72);
+  // Members get single-use, short-lived invites; mods/owners may mint slightly
+  // wider ones. Caps keep a leaked code's blast radius small either way.
+  const isManager = q
+    .members(circle.id)
+    .some((m) => m.identityId === me.id && (m.role === "owner" || m.role === "mod"));
+  const maxUses = isManager
+    ? Math.min(5, Math.max(1, Math.floor(Number(body.maxUses ?? 1)) || 1))
+    : 1;
+  const expiresInH = isManager
+    ? Math.min(168, Math.max(1, Number(body.expiresInH ?? 72) || 72))
+    : Math.min(72, Math.max(1, Number(body.expiresInH ?? 72) || 72));
   const id = rid("inv");
-  const code = `${circle.slug.slice(0, 4).toUpperCase()}${rid("inv").slice(-6)}`.toUpperCase();
+  // 128 bits of entropy (UUID hex) — short codes are brute-forceable.
+  const code = `${circle.slug.slice(0, 4).toUpperCase()}-${crypto.randomUUID().replace(/-/g, "")}`.toUpperCase();
   cmd.insertCircleInvite.run(
     id,
     circle.id,
@@ -754,6 +793,13 @@ app.get("/api/circles/:slug", (c) => {
   const me = optionalIdentity(c);
   const circle = q.circleBySlug(c.req.param("slug"));
   if (!circle) return c.json({ error: "not found" }, 404);
+  // Private circles: details are member-only.
+  if (
+    circle.visibility === "private" &&
+    !(me && q.members(circle.id).some((m) => m.identityId === me.id))
+  ) {
+    return c.json({ error: "private circle" }, 403);
+  }
 
   const records = recordCache();
   const members = q.members(circle.id);
@@ -833,9 +879,13 @@ app.get("/api/packets", async (c) => {
           }
         }
 
+        const isCircleMember = !packet.circleId || myCircleIds.has(packet.circleId);
         return {
           ...packet,
-          rules: publicRules,
+          // Non-members see a redacted packet: no mint, escrow, or rule details.
+          tokenMint: isCircleMember ? packet.tokenMint : null,
+          escrowAddress: isCircleMember ? packet.escrowAddress : null,
+          rules: isCircleMember ? publicRules : {},
           circle: circle ? { slug: circle.slug, name: circle.name } : null,
           creatorHandle: creator?.handle ?? "unknown",
           creatorRecord: creator ? records(creator.id) : null,
@@ -1123,7 +1173,7 @@ app.get("/api/prices", (c) => {
   return c.json({ cache: Object.fromEntries(priceCache), lastRefresh });
 });
 
-app.get("/api/quote", async (c) => {
+app.get("/api/quote", rateLimit("general"), async (c) => {
   const me = requireIdentity(c);
   if (!isIdentity(me)) return me;
 
@@ -1138,6 +1188,9 @@ app.get("/api/quote", async (c) => {
   if (!call) return c.json({ error: "unknown call" }, 404);
   // Same access rule as the call page: a quote hands out the mint and a deeplink.
   if (!canView(call, me)) return c.json({ error: "not visible to you" }, 403);
+  if (call.status !== "open") {
+    return c.json({ error: "call is no longer open", status: call.status }, 409);
+  }
 
   let solPrice = priceCache.get(SOL_MINT)?.price ?? 0;
   if (!solPrice) {
@@ -1291,14 +1344,17 @@ app.get("/api/tokens", (c) => {
 });
 
 app.post("/api/tokens", rateLimit("general"), async (c) => {
-  const me = optionalIdentity(c);
-  // Token management is admin-only in this MVP; any authenticated identity can add.
-  if (!me) return c.json({ error: "authentication required" }, 401);
+  const me = requireAdmin(c);
+  if (!isIdentity(me)) return me;
   const body = await c.req.json().catch(() => ({}));
   const mint = String(body.mint ?? "");
-  const symbol = String(body.symbol ?? "");
+  const symbol = String(body.symbol ?? "").toUpperCase();
   const decimals = Number(body.decimals ?? 9);
-  if (!mint || !symbol) return c.json({ error: "mint and symbol required" }, 400);
+  if (!isValidAddress(mint)) return c.json({ error: "mint must be a valid base58 Solana address" }, 400);
+  if (!/^[A-Z0-9]{1,10}$/.test(symbol)) return c.json({ error: "symbol must be 1-10 alphanumeric characters" }, 400);
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 9) {
+    return c.json({ error: "decimals must be an integer between 0 and 9" }, 400);
+  }
   const id = rid("tok");
   try {
     cmd.insertToken.run(id, mint, symbol, decimals, 1, 0, Date.now());
@@ -1314,8 +1370,8 @@ app.post("/api/tokens", rateLimit("general"), async (c) => {
 });
 
 app.delete("/api/tokens/:mint", rateLimit("general"), async (c) => {
-  const me = optionalIdentity(c);
-  if (!me) return c.json({ error: "authentication required" }, 401);
+  const me = requireAdmin(c);
+  if (!isIdentity(me)) return me;
   const mint = c.req.param("mint");
   const token = q.tokenByMint(mint);
   if (!token) return c.json({ error: "token not found" }, 404);
@@ -1338,16 +1394,22 @@ app.get("/api/indexer/status", (c) => {
 });
 
 app.post("/api/indexer/refresh", rateLimit("priceRefresh"), async (c) => {
+  const me = requireAdmin(c);
+  if (!isIdentity(me)) return me;
   await runIndexerCycle();
   return c.json({ ok: true, refreshedAt: Date.now() });
 });
 
 app.post("/api/indexer/start", (c) => {
+  const me = requireAdmin(c);
+  if (!isIdentity(me)) return me;
   startIndexer();
   return c.json({ running: true });
 });
 
 app.post("/api/indexer/stop", (c) => {
+  const me = requireAdmin(c);
+  if (!isIdentity(me)) return me;
   stopIndexer();
   return c.json({ running: false });
 });
