@@ -15,6 +15,11 @@
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.15",
+    "@solana/wallet-adapter": "^3.2.1",
+    "@solana/wallet-adapter-phantom": "^0.9.30",
+    "@solana/wallet-adapter-react": "^0.15.40",
+    "@solana/wallet-adapter-react-ui": "^0.9.40",
+    "@solana/wallet-adapter-solflare": "^0.6.34",
     "@solana/web3.js": "^3.2.1",
     "bs58": "^6.0.0",
     "hono": "^4.6.14",

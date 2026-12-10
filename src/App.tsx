@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, useAsync, type Bootstrap, type Profile } from "./api.ts";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletProvider } from "./components/WalletProvider";
 import Feed from "./pages/Feed.tsx";
 import CallDetail from "./pages/CallDetail.tsx";
 import Circles from "./pages/Circles.tsx";
@@ -96,6 +98,8 @@ function Wordmark() {
 
 export default function App() {
   const { data: boot, loading, error, reload } = useAsync<Bootstrap>(() => api.bootstrap(), []);
+  const { connect: connectWalletFn, disconnect, publicKey, connected, wallet } =
+    useWallet();
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const { twa, initData, user: tgUser, isTelegram } = useTelegram();
@@ -170,39 +174,33 @@ export default function App() {
   };
 
   function handleConnect(): void {
-    // Try Phantom/Solflare injection first.
-    const solana = (window as any).solana;
-    if (solana?.isPhantom || solana?.isSolflare) {
-      setConnecting(true);
-      solana
-        .connect()
-        .then(async () => {
-          const address = solana.publicKey.toString();
-          // Request nonce from server
-          const nonceRes = await api.walletNonce(address);
-          // Sign the nonce message
-          const signed = await solana.signMessage(
-            new TextEncoder().encode(nonceRes.message),
-            "utf8",
-          );
-          const signature = Array.from(new Uint8Array(signed.signature))
-            .map((b: number) => String.fromCharCode(b))
-            .join("");
-          const b64 = btoa(signature);
-          await api.walletLink(address, b64);
+    setConnecting(true);
+    setConnectError(null);
+    connectWalletFn()
+      .then(async () => {
+        const address = publicKey?.toString();
+        if (!address) {
+          setConnectError("Could not get wallet address.");
           setConnecting(false);
-          reload();
-        })
-        .catch((err: Error) => {
-          setConnectError(err.message);
-          setConnecting(false);
-        });
-    } else {
-      setConnectError(
-        "No Solana wallet found. Install Phantom or Solflare, or use the dev-mode input below.",
-      );
-    }
-  }
+          return;
+        }
+        const nonceRes = await api.walletNonce(address);
+        const signed = await (wallet as unknown as { signMessage: (message: Uint8Array) => Promise<Uint8Array> })!.signMessage(
+          new TextEncoder().encode(nonceRes.message),
+        );
+        const signature = Array.from(new Uint8Array(signed))
+          .map((b: number) => String.fromCharCode(b))
+          .join("");
+        const b64 = btoa(signature);
+        await api.walletLink(address, b64);
+        setConnecting(false);
+        reload();
+      })
+      .catch((err: Error) => {
+        setConnectError(err.message);
+        setConnecting(false);
+      });
+  };
 
   function handleDevConnect(): void {
     const addressInput = document.getElementById("dev-address") as HTMLInputElement | null;
@@ -230,7 +228,8 @@ export default function App() {
   // When not authenticated, show only the connect screen.
   if (!authenticated) {
     return (
-      <Ctx.Provider value={ctxValue}>
+      <WalletProvider>
+        <Ctx.Provider value={ctxValue}>
         <div className="grain min-h-screen bg-bg">
         <a
           href="#main"
@@ -259,17 +258,36 @@ export default function App() {
                 </p>
 
                 <div className="mt-8 space-y-3">
-                  <button
-                    onClick={handleConnect}
-                    disabled={connecting}
-                    className={`w-full rounded-lg px-4 py-2.5 text-[13px] font-medium transition-colors focus-ring ${
-                      connecting
-                        ? "bg-white/[0.05] text-muted cursor-not-allowed"
-                        : "bg-accent text-black hover:bg-accent/90"
-                    }`}
-                  >
-                    {connecting ? "Connecting…" : "Connect wallet"}
-                  </button>
+                  {connected ? (
+                    <button
+                      onClick={() => {
+                        disconnect();
+                        setConnecting(false);
+                        setConnectError(null);
+                        reload();
+                      }}
+                      disabled={connecting}
+                      className={`w-full rounded-lg px-4 py-2.5 text-[13px] font-medium transition-colors focus-ring ${
+                        connecting
+                          ? "bg-white/[0.05] text-muted cursor-not-allowed"
+                          : "bg-white/[0.05] text-muted hover:bg-white/[0.10]"
+                      }`}
+                    >
+                      {connecting ? "Disconnecting…" : "Disconnect wallet"}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handleConnect}
+                      disabled={connecting}
+                      className={`w-full rounded-lg px-4 py-2.5 text-[13px] font-medium transition-colors focus-ring ${
+                        connecting
+                          ? "bg-white/[0.05] text-muted cursor-not-allowed"
+                          : "bg-accent text-black hover:bg-accent/90"
+                      }`}
+                    >
+                      {connecting ? "Connecting…" : "Connect wallet"}
+                    </button>
+                  )}
 
                   {connectError && (
                     <p className="text-[11.5px] text-danger">{connectError}</p>
@@ -315,11 +333,13 @@ export default function App() {
           </div>
         </div>
       </Ctx.Provider>
+      </WalletProvider>
     );
   }
 
   return (
-    <Ctx.Provider value={ctxValue}>
+    <WalletProvider>
+        <Ctx.Provider value={ctxValue}>
       <div className="grain min-h-screen bg-bg">
         <a
           href="#main"
@@ -465,5 +485,6 @@ export default function App() {
         </nav>
       </div>
     </Ctx.Provider>
+    </WalletProvider>
   );
 }
