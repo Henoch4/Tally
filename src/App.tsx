@@ -29,10 +29,42 @@ export function useApp(): AppCtx {
   return ctx;
 }
 
+function NavIcon({ d, circle }: { d: string; circle?: boolean }) {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {circle && <circle cx="12" cy="8" r="4" />}
+      <path d={d} />
+    </svg>
+  );
+}
+
 const NAV = [
-  { to: "/", label: "Feed", exact: true },
-  { to: "/circles", label: "Circles" },
-  { to: "/packets", label: "Packets" },
+  {
+    to: "/",
+    label: "Feed",
+    exact: true,
+    icon: <NavIcon d="M22 12h-4l-3 9L9 3l-3 9H2" />,
+  },
+  {
+    to: "/circles",
+    label: "Circles",
+    icon: <NavIcon d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" circle />,
+  },
+  {
+    to: "/packets",
+    label: "Packets",
+    icon: <NavIcon d="M21 8l-9-5-9 5v8l9 5 9-5V8z M3 8l9 5 9-5 M12 13v8" />,
+  },
 ];
 
 function NotFound() {
@@ -158,7 +190,8 @@ export default function App() {
             .join("");
           const b64 = btoa(signature);
           await api.walletLink(address, b64);
-          window.location.reload();
+          setConnecting(false);
+          reload();
         })
         .catch((err: Error) => {
           setConnectError(err.message);
@@ -185,7 +218,8 @@ export default function App() {
     setConnectError(null);
     api.walletLink(address, signature)
       .then(() => {
-        window.location.reload();
+        setConnecting(false);
+        reload();
       })
       .catch((err: Error) => {
         setConnectError(err.message);
@@ -314,7 +348,6 @@ export default function App() {
                   key={item.to}
                   to={item.to}
                   end={(item as any).exact}
-                  aria-current="page"
                   className={({ isActive }) =>
                     `block rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                       isActive ? "bg-white/[0.05] font-medium text-ink" : "text-muted hover:bg-white/[0.025] hover:text-ink"
@@ -326,7 +359,6 @@ export default function App() {
               ))}
               <NavLink
                 to={`/u/${me.handle}`}
-                aria-current="page"
                 className={({ isActive }) =>
                   `block rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                     isActive ? "bg-white/[0.05] font-medium text-ink" : "text-muted hover:bg-white/[0.025] hover:text-ink"
@@ -413,21 +445,21 @@ export default function App() {
               key={item.to}
               to={item.to}
               end={(item as any).exact}
-              aria-current="page"
               className={({ isActive }) =>
-                `flex-1 py-3 text-center text-[11.5px] ${isActive ? "text-accent" : "text-faint"}`
+                `flex flex-1 flex-col items-center gap-1 py-2.5 text-[10.5px] ${isActive ? "text-accent" : "text-faint"}`
               }
             >
+              {item.icon}
               {item.label}
             </NavLink>
           ))}
           <NavLink
             to={`/u/${me.handle}`}
-            aria-current="page"
             className={({ isActive }) =>
-              `flex-1 py-3 text-center text-[11.5px] ${isActive ? "text-accent" : "text-faint"}`
+              `flex flex-1 flex-col items-center gap-1 py-2.5 text-[10.5px] ${isActive ? "text-accent" : "text-faint"}`
             }
           >
+            <NavIcon d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" circle />
             Record
           </NavLink>
         </nav>

@@ -154,7 +154,7 @@ export default function Feed() {
         </p>
       )}
 
-      <div className="mt-4 grid gap-6 lg:grid-cols-[minmax(0,1fr)_268px]">
+      <div className="mt-4 grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px] xl:grid-cols-[minmax(0,1fr)_268px]">
         <div className="min-w-0 space-y-3">
           {loadingMore && <Spinner label="Loading more calls" />}
           {error && (

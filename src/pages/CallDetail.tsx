@@ -87,9 +87,14 @@ export default function CallDetail() {
                 stop={call.invalidationPriceUsd}
                 target={call.targetPriceUsd}
               />
-              <div className="mt-1.5 flex justify-between text-[10px] text-faint">
-                <span>stop {usd(call.invalidationPriceUsd)}</span>
+              <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-[10px] text-faint">
+                <span>
+                  <span className="text-danger">stop</span> {usd(call.invalidationPriceUsd)}
+                </span>
                 <span>entry {usd(call.entryPriceUsd)}</span>
+                <span>
+                  <span className="text-ink">now</span> {usd(call.currentPriceUsd)}
+                </span>
                 <span>{call.targetPriceUsd ? `target ${usd(call.targetPriceUsd)}` : "no target"}</span>
               </div>
             </div>
@@ -124,6 +129,10 @@ export default function CallDetail() {
               <div className="text-[10px] font-medium uppercase tracking-[0.09em] text-faint">Call trail</div>
               <span className="text-[10.5px] text-faint">auto-posted · cannot be deleted</span>
             </div>
+            <p className="mt-1.5 text-[10px] text-faint">
+              <span className="text-danger">●</span> invalidation · <span className="text-accent">●</span> target ·{" "}
+              <span className="text-warn">●</span> exit/reduced · <span className="text-muted">●</span> update
+            </p>
             <ol className="mt-3 space-y-0">
               {updates.map((u, i) => {
                 const tone =

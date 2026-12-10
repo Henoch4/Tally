@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, remaining, useAsync, type Packet } from "../api.ts";
-import { Card, Pill, ScoreBadge, Spinner } from "../components/ui.tsx";
+import { Card, Empty, Pill, ScoreBadge, Spinner } from "../components/ui.tsx";
 
 const KIND: Record<Packet["kind"], { label: string; blurb: string; tone: "accent" | "warn" | "neutral" }> = {
   equal: { label: "EQUAL SPLIT", blurb: "Same amount to every claimer.", tone: "neutral" },
@@ -31,27 +31,37 @@ export default function Packets() {
       )}
 
       {!loading && !error && (data?.items ?? []).length === 0 && (
-        <div className="mt-5 rounded-xl border border-dashed border-line px-6 py-14 text-center">
-          <div className="text-[14px] font-medium text-ink">No packets are live</div>
-          <p className="mx-auto mt-2 max-w-sm text-[12.5px] leading-relaxed text-muted">
-            A packet is a claimable drop into a circle. When someone seeds one it appears here with its
-            claim rules stated up front.
-          </p>
+        <div className="mt-5">
+          <Empty
+            title="No packets are live"
+            body="A packet is a claimable drop into a circle. When someone seeds one it appears here with its claim rules stated up front."
+          />
         </div>
       )}
 
       <div className="mt-5 grid gap-3 md:grid-cols-2">
-        {(data?.items ?? []).map((packet) => (
-          <PacketCard
-            key={packet.id}
-            packet={packet}
-            claimed={claimed[packet.id]}
-            onClaimed={(result) => {
-              setClaimed((prev) => ({ ...prev, [packet.id]: result }));
-              reload();
-            }}
-          />
-        ))}
+        {(data?.items ?? []).map((packet) => {
+          const serverClaim = (data?.myClaims ?? []).find((c: any) => c.packetId === packet.id);
+          const serverClaimed =
+            serverClaim && serverClaim.status !== "failed"
+              ? {
+                  amount: serverClaim.amount,
+                  status: serverClaim.status,
+                  txSignature: serverClaim.txHash ?? null,
+                }
+              : undefined;
+          return (
+            <PacketCard
+              key={packet.id}
+              packet={packet}
+              claimed={claimed[packet.id] ?? serverClaimed}
+              onClaimed={(result) => {
+                setClaimed((prev) => ({ ...prev, [packet.id]: result }));
+                reload();
+              }}
+            />
+          );
+        })}
       </div>
 
       <Card className="mt-6 p-4">
@@ -62,7 +72,7 @@ export default function Packets() {
           <li>· slot count caps the pool</li>
           <li>· new accounts get a smaller maximum claim</li>
           <li>· quiz packets require the right answer</li>
-          <li>· claims are settled from the operator reserve wallet</li>
+          <li>· claims are settled from each packet's escrow wallet</li>
         </ul>
       </Card>
     </div>
@@ -103,7 +113,7 @@ function PacketCard({
   };
 
   return (
-    <Card className="flex flex-col overflow-hidden">
+    <Card className="flex h-full flex-col overflow-hidden">
       <div className="border-b border-line-soft px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <Pill tone={kind.tone}>{kind.label}</Pill>
@@ -195,9 +205,18 @@ function PacketCard({
               </p>
             )}
             {claimed.status === "failed" && (
-              <p className="mt-0.5 text-[10.5px] text-danger/70">
-                Settlement failed — an operator will reconcile.
-              </p>
+              <>
+                <p className="mt-0.5 text-[10.5px] text-danger/70">
+                  Settlement failed. Your slot and pool share were released — you can try again.
+                </p>
+                <button
+                  onClick={claim}
+                  disabled={busy || empty || !packet.claimable || needsAnswer}
+                  className="mt-2 w-full rounded-lg bg-ink px-3 py-2 text-[12.5px] font-medium text-black transition-colors hover:bg-white focus-ring disabled:opacity-60"
+                >
+                  {busy ? "Retrying…" : "Try again"}
+                </button>
+              </>
             )}
           </div>
         ) : (

@@ -81,6 +81,14 @@ export default function CircleDetail() {
   };
 
   const confirmCheckout = async () => {
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(walletAddress.trim())) {
+      setCheckoutError("Enter a valid base58 Solana wallet address (32-44 characters).");
+      return;
+    }
+    if (!checkoutSignature.trim()) {
+      setCheckoutError("Paste the wallet signature to confirm.");
+      return;
+    }
     setCheckoutLoading(true);
     setCheckoutError(null);
     try {
@@ -270,7 +278,9 @@ export default function CircleDetail() {
                 </p>
               </div>
               {checkoutError && (
-                <p className="text-[11px] text-danger">{checkoutError}</p>
+                <p aria-live="polite" className="text-[11px] text-danger">
+                  {checkoutError}
+                </p>
               )}
               <div className="space-y-2">
                 <label htmlFor="checkout-wallet-address" className="block text-[11px] font-medium text-ink mb-1.5">

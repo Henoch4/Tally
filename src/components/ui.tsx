@@ -60,7 +60,9 @@ export function ScoreBadge({ record, compact = false }: { record: TrackRecord; c
     >
       <span className="num text-[11px] font-semibold">{score.toFixed(0)}</span>
       {!compact && <span className="opacity-70">/100</span>}
-      {!compact && <span className="num opacity-60">· {record.eligibleCalls}</span>}
+      <span className="num opacity-60" aria-label={`${record.eligibleCalls} eligible calls`}>
+        · {record.eligibleCalls}
+      </span>
     </span>
   );
 }
@@ -132,7 +134,19 @@ export function Spinner({ label = "Loading" }: { label?: string }) {
 }
 
 /** Distance from current price to invalidation and target, as a single bar. */
-export function RiskBar({ entry, current, stop, target }: { entry: number; current: number; stop: number; target: number | null }) {
+export function RiskBar({
+  entry,
+  current,
+  stop,
+  target,
+  showCaption = false,
+}: {
+  entry: number;
+  current: number;
+  stop: number;
+  target: number | null;
+  showCaption?: boolean;
+}) {
   const lo = Math.min(stop, entry, current);
   const hi = Math.max(target ?? entry * 1.3, entry, current);
   const span = hi - lo || 1;
@@ -141,12 +155,13 @@ export function RiskBar({ entry, current, stop, target }: { entry: number; curre
   const summary = `entry $${entry}, now $${current}, invalidation $${stop}${target != null ? `, target $${target}` : ""}`;
 
   return (
-    <div
-      className="relative h-2.5 w-full overflow-hidden rounded-full bg-line-soft"
-      role="img"
-      aria-label={summary}
-      title={summary}
-    >
+    <>
+      <div
+        className="relative h-2.5 w-full overflow-hidden rounded-full bg-line-soft"
+        role="img"
+        aria-label={summary}
+        title={summary}
+      >
       <div
         className={`absolute inset-y-0 left-0 ${invalidated ? "bg-danger/30" : "bg-accent/20"}`}
         style={{ width: at(current) }}
@@ -159,7 +174,26 @@ export function RiskBar({ entry, current, stop, target }: { entry: number; curre
           invalidated ? "ring-danger" : "ring-accent"
         }`}
         style={{ left: at(current) }}
-      />
-    </div>
+        />
+      </div>
+      {showCaption && (
+        <div className="mt-1.5 flex flex-wrap gap-x-3 text-[10px] text-faint" aria-hidden="true">
+          <span>
+            <span className="text-danger">stop</span> ${stop.toPrecision(4)}
+          </span>
+          <span>
+            <span className="text-muted">entry</span> ${entry.toPrecision(4)}
+          </span>
+          <span>
+            <span className="text-ink">now</span> ${current.toPrecision(4)}
+          </span>
+          {target != null && (
+            <span>
+              <span className="text-accent">target</span> ${target.toPrecision(4)}
+            </span>
+          )}
+        </div>
+      )}
+    </>
   );
 }
