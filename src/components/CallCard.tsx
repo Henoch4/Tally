@@ -72,6 +72,14 @@ export default function CallCard({
           </span>
         </div>
       )}
+
+      {item.reasons?.length ? (
+        <div className="ft">
+          <span className="mu" style={{ fontSize: 11 }}>
+            <b style={{ color: "var(--color-ink)" }}>Why this is shown</b> · {item.reasons.slice(0, 3).join(" · ")}
+          </span>
+        </div>
+      ) : null}
     </Link>
   );
 }

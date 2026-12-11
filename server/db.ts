@@ -131,7 +131,8 @@ export function migrate(): void {
       claimed_count INTEGER NOT NULL DEFAULT 0,
       rules TEXT NOT NULL DEFAULT '{}',
       expires_at INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS packet_claims (
@@ -186,6 +187,7 @@ export function migrate(): void {
   ensureColumn("identities", "demo_mode", "demo_mode INTEGER NOT NULL DEFAULT 1");
   ensureColumn("calls", "is_demo", "is_demo INTEGER NOT NULL DEFAULT 0");
   ensureColumn("circles", "is_demo", "is_demo INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("packets", "is_demo", "is_demo INTEGER NOT NULL DEFAULT 0");
   ensureColumn("wallet_nonces", "identity_id", "identity_id TEXT");
   ensureColumn("packets", "token_mint", "token_mint TEXT");
   ensureColumn("packets", "decimals", "decimals INTEGER DEFAULT 9");
@@ -560,8 +562,8 @@ export const cmd = {
      VALUES (?, ?, ?, ?, ?, ?)`,
   ),
   insertCircle: db.prepare(
-    `INSERT INTO circles (id, slug, name, description, owner_id, visibility, member_cap, paid, price_usd, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO circles (id, slug, name, description, owner_id, visibility, member_cap, paid, price_usd, created_at, is_demo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertMember: db.prepare(
     `INSERT INTO circle_members (circle_id, identity_id, role, joined_at) VALUES (?, ?, ?, ?)`,
@@ -570,16 +572,16 @@ export const cmd = {
     `INSERT INTO calls (id, author_id, token_mint, token_symbol, token_name, entry_price_usd, entry_at,
        size_band, horizon, thesis, invalidation_price_usd, target_price_usd, visibility, circle_id,
        paid_promotion, promotion_note, status, current_price_usd, exited_at, reduced_pct, liquidity_usd,
-       exit_price_usd, closed_at, endorsements, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       exit_price_usd, closed_at, endorsements, created_at, is_demo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertUpdate: db.prepare(
     `INSERT INTO call_updates (id, call_id, kind, message, price_at, auto, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertPacket: db.prepare(
     `INSERT INTO packets (id, creator_id, circle_id, kind, title, token_symbol, token_mint, decimals,
-       escrow_address, total_amount, deposited_amount, total_sent, slots, claimed_count, rules, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       escrow_address, total_amount, deposited_amount, total_sent, slots, claimed_count, rules, expires_at, created_at, is_demo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   insertClaim: db.prepare(
     `INSERT INTO packet_claims (id, packet_id, identity_id, amount, status, settled_amount, tx_hash, settled_at, failure_reason, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

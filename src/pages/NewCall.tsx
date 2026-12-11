@@ -25,17 +25,22 @@ const ACKS = [
 ];
 
 export default function NewCall() {
-  const { authenticated, openWallet, reloadBoot } = useApp();
+  const { authenticated, openWallet, reloadBoot, boot } = useApp();
   const [tokenIdx, setTokenIdx] = useState(0);
   const [targetPrice, setTargetPrice] = useState("210");
   const [horizonText, setHorizonText] = useState("14 Jan");
   const [invalidationText, setInvalidationText] = useState("Daily close below 142");
   const [thesis, setThesis] = useState("");
   const [sizeIdx, setSizeIdx] = useState(1);
+  const [visibility, setVisibility] = useState<"public" | "circle" | "private">("public"); // default: public
+  const [circleId, setCircleId] = useState<string | null>(null);
   const [acks, setAcks] = useState<boolean[]>([false, false, false, false]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [postedOpen, setPostedOpen] = useState(false);
+
+  // Circles you belong to. API rejects posting into anyone else's.
+  const myCircles = (boot?.circles ?? []).filter((c) => boot?.myCircleIds?.includes(c.id));
 
   const tok = TOKENS[tokenIdx] ?? TOKENS[0]!;
   const sizeOpt = SIZE_OPTIONS[sizeIdx] ?? SIZE_OPTIONS[1]!;
@@ -69,8 +74,8 @@ export default function NewCall() {
         sizeBand: sizeOpt.band,
         horizon,
         thesis: finalThesis,
-        visibility: "public",
-        circleId: null,
+        visibility,
+        circleId: visibility === "circle" ? circleId : null,
         liquidityUsd: 250000,
         paidPromotion: false,
         promotionNote: null,
@@ -164,6 +169,56 @@ export default function NewCall() {
             </button>
           ))}
         </div>
+
+        {/* Visibility — public by default, private escape hatch */}
+        <span className="lbl">Who sees this</span>
+        <div className="chips">
+          {([
+            { value: "public", label: "Public" },
+            { value: "circle", label: "Circle only" },
+            { value: "private", label: "Private" },
+          ] as const).map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className="chip pr"
+              aria-pressed={visibility === opt.value}
+              onClick={() => setVisibility(opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {visibility === "circle" && (
+          <>
+            <label className="lbl" htmlFor="circle-id">
+              Circle
+            </label>
+            {myCircles.length === 0 ? (
+              <p className="mu" style={{ fontSize: 13 }}>
+                You aren&apos;t in any circle yet.{" "}
+                <Link to="/circles" style={{ color: "var(--color-pu)" }}>
+                  Join a circle first.
+                </Link>
+              </p>
+            ) : (
+              <select
+                id="circle-id"
+                className="fld"
+                value={circleId ?? ""}
+                onChange={(e) => setCircleId(e.target.value || null)}
+              >
+                <option value="">Pick a circle</option>
+                {myCircles.map((circle) => (
+                  <option key={circle.id} value={circle.id}>
+                    {circle.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </>
+        )}
       </div>
 
       <div className="card st">

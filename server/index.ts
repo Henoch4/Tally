@@ -493,6 +493,7 @@ app.post("/api/calls", rateLimit("callCreate"), async (c) => {
     null,
     0,
     now,
+    0, // is_demo
   );
 
   cmd.insertUpdate.run(

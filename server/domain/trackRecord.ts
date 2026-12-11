@@ -117,8 +117,9 @@ function maxDrawdownPct(ordered: { pnlPct: number }[]): number {
  *
  * Ordering of the filters matters and is intentional:
  *   1. open calls are excluded (nothing realised yet)
- *   2. dust is excluded (anti-gaming)
- *   3. illiquid tokens are excluded (anti-gaming)
+ *   2. private calls are excluded (not part of the public record)
+ *   3. dust is excluded (anti-gaming)
+ *   4. illiquid tokens are excluded (anti-gaming)
  * Only then are metrics computed, so the excluded counts are honest and
  * displayable next to the score.
  */
@@ -131,6 +132,11 @@ export function computeTrackRecord(calls: Call[], now: number = Date.now()): Tra
   for (const call of calls) {
     if (call.status === "open") {
       excluded.open++;
+      continue;
+    }
+    // Private calls are only ever visible to the author; they never feed a
+    // public or circle-verifiable track record.
+    if (call.visibility === "private") {
       continue;
     }
     // `> 0` rather than `=== 0`: an unknown band would otherwise get weight

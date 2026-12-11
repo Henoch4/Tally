@@ -624,6 +624,7 @@ for (const p of PACKETS) {
     JSON.stringify(p.rules),
     NOW + p.expiresInH * H,
     NOW - 6 * H,
+    1, // is_demo
   );
 }
 
