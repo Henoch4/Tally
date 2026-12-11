@@ -60,7 +60,7 @@ export default function ProfilePage() {
 
       <div className="card st" style={{ marginTop: 18 }}>
         <svg className="ring" viewBox="0 0 120 120" role="img" aria-label={`Conviction score ${score} of 100`}>
-          <circle cx="60" cy="60" r="52" fill="none" stroke="#1b1b20" strokeWidth="10" />
+          <circle cx="60" cy="60" r="52" fill="none" stroke="var(--color-line)" strokeWidth="10" />
           <circle
             className="rp"
             cx="60"
