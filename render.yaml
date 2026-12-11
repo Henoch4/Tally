@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: tally-api
+    env: docker
+    plan: free
+    region: oregon
+    envVars:
+      - key: TALLY_DB
+        value: /var/data/tally.demo.db
+      - key: DEMO_MODE
+        value: "1"
+      - key: TALLY_DEMO_SWITCH
+        value: "1"
+      - key: SOLANA_NETWORK
+        value: devnet
+      - key: SOLANA_RPC_URL
+        value: https://api.devnet.solana.com
+      - key: TALLY_COOKIE_SECRET
+        generateValue: true
+      - key: PORT
+        value: "10000"
+    disk:
+      name: tally-data
+      mountPath: /var/data
+      sizeGB: 1
