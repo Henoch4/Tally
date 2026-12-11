@@ -377,6 +377,29 @@
     outline: 0;
   }
 
+  /* Invite code: reads like a key you can tap, not body text. */
+  .code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    word-break: break-all;
+    background: var(--color-s2);
+    border: 1px dashed var(--color-ln);
+    border-radius: var(--radius-input);
+    padding: 14px 16px;
+    min-height: 52px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    user-select: all;
+    -webkit-user-select: all;
+    color: var(--color-ink);
+  }
+  .code:active {
+    background: var(--color-s3);
+  }
+
   .chips {
     display: flex;
     gap: 8px;

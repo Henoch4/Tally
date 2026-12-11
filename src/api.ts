@@ -322,8 +322,20 @@ export const api = {
       isMember: boolean;
     }>(`/api/circles/${slug}`),
   packets: () => jsonFetch<{ items: Packet[]; myClaims: any[] }>("/api/packets"),
-  joinCircle: (slug: string) =>
-    jsonFetch<{ joined: boolean; note?: string | null }>(`/api/circles/${slug}/join`, { method: "POST" }),
+  joinCircle: (slug: string, inviteCode?: string) =>
+    jsonFetch<{ joined: boolean; note?: string | null }>(`/api/circles/${slug}/join`, {
+      method: "POST",
+      body: JSON.stringify(inviteCode ? { inviteCode } : {}),
+    }),
+  createInvite: (slug: string, opts?: { maxUses?: number; expiresInH?: number }) =>
+    jsonFetch<{ id: string; code: string; maxUses: number; expiresAt: number }>(
+      `/api/circles/${slug}/invite`,
+      { method: "POST", body: JSON.stringify(opts ?? {}) },
+    ),
+  listInvites: (slug: string) =>
+    jsonFetch<{
+      items: { id: string; code: string; usesRemaining: number; maxUses: number; expiresAt: number; createdAt: number }[];
+    }>(`/api/circles/${slug}/invites`),
   checkoutCircle: (slug: string) =>
     jsonFetch<{ id: string; priceUsd: number; currency: string }>(`/api/circles/${slug}/checkout`, { method: "POST" }),
   confirmCircleCheckout: (slug: string, subscriptionId: string, signature: string) =>
