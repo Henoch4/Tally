@@ -30,9 +30,11 @@ export function DemoToggle() {
     try {
       await api.setDemoMode(next);
       await reloadBoot();
+      // Every surface already fetched data for the previous mode (feed,
+      // circles, packets, record). Reload so nothing stale stays on screen.
+      window.location.reload();
     } catch {
       setDemoModeState(demoMode); // revert on failure
-    } finally {
       setToggling(false);
     }
   };

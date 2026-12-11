@@ -187,11 +187,23 @@ export default function Feed() {
 
           {shown.length === 0 && (
             <div className="empty">
-              No calls here yet.
-              <br />
-              <Link className="btn pu" style={{ marginTop: 14 }} to="/circles">
-                Join a circle
-              </Link>
+              {me && me.demoMode === false ? (
+                <>
+                  Real mode — seeded demo calls are hidden.
+                  <br />
+                  <Link className="btn pu" style={{ marginTop: 14 }} to="/new">
+                    Post the first call
+                  </Link>
+                </>
+              ) : (
+                <>
+                  No calls here yet.
+                  <br />
+                  <Link className="btn pu" style={{ marginTop: 14 }} to="/new">
+                    Post the first call
+                  </Link>
+                </>
+              )}
             </div>
           )}
 
