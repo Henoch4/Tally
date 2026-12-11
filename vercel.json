@@ -8,6 +8,10 @@
     {
       "source": "/uploads/:path*",
       "destination": "https://singer-last-commissions-electron.trycloudflare.com/uploads/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
