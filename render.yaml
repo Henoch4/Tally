@@ -6,7 +6,7 @@ services:
     region: oregon
     envVars:
       - key: TALLY_DB
-        value: /var/data/tally.demo.db
+        value: /tmp/tally.demo.db
       - key: DEMO_MODE
         value: "1"
       - key: TALLY_DEMO_SWITCH
@@ -19,7 +19,3 @@ services:
         generateValue: true
       - key: PORT
         value: "10000"
-    disk:
-      name: tally-data
-      mountPath: /var/data
-      sizeGB: 1
