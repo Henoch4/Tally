@@ -7,9 +7,31 @@ import { Spinner } from "../components/ui.tsx";
 
 export default function ProfilePage() {
   const { handle: paramHandle } = useParams();
-  const { me, boot } = useApp();
-  const handle = paramHandle ?? me?.handle ?? "amara";
-  const { data, loading, error, reload } = useAsync(() => api.profile(handle), [handle]);
+  const { me, boot, openWallet } = useApp();
+  // No handle in the URL and nobody signed in yet: /record used to fall back
+  // to a hardcoded handle and render "Record not found" for a stranger.
+  const handle = paramHandle ?? me?.handle ?? null;
+  const { data, loading, error, reload } = useAsync<Awaited<ReturnType<typeof api.profile>> | null>(
+    () => (handle ? api.profile(handle) : Promise.resolve(null)),
+    [handle],
+  );
+
+  if (!handle) {
+    return (
+      <div className="card st" style={{ marginTop: 8 }}>
+        <h1 className="pt" style={{ margin: "8px 0 4px" }}>
+          Your record
+        </h1>
+        <p className="mu">
+          Your record follows your identity, not one wallet. Connect a wallet to see your score,
+          open calls, and closed positions.
+        </p>
+        <button type="button" className="btn pu" style={{ marginTop: 16 }} onClick={openWallet}>
+          Connect
+        </button>
+      </div>
+    );
+  }
 
   if (loading && !data) return <Spinner label="Loading record" />;
   if (error || !data) {
