@@ -226,6 +226,11 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   bootstrap: () => jsonFetch<Bootstrap>("/api/bootstrap"),
   authMe: () => jsonFetch<{ authenticated: boolean; identity?: { id: string; handle: string; displayName: string } }>("/api/auth/me"),
+  session: (handle: string) =>
+    jsonFetch<{ me: Profile; demo?: boolean }>("/api/session", {
+      method: "POST",
+      body: JSON.stringify({ handle }),
+    }),
   authLogout: () => jsonFetch<{ loggedOut: boolean }>("/api/auth/logout", { method: "POST" }),
 
   updateProfile: (fields: { displayName?: string; bio?: string; socialHandle?: string | null }) =>

@@ -247,6 +247,9 @@ export default function App() {
           open={walletOpen}
           onClose={() => setWalletOpen(false)}
           onSuccess={reload}
+          demoHandles={
+            boot?.demo?.identitySwitch ? boot.identities.map((identity) => identity.handle) : undefined
+          }
         />
       </Ctx.Provider>
     </WalletProvider>

@@ -425,17 +425,19 @@ export function BottomSheet({
 const WALLETS = [
   { name: "Phantom", color: "#AB9FF2" },
   { name: "Solflare", color: "#FFD33D" },
-  { name: "Backpack", color: "#E33E3F" },
 ];
 
 export function WalletModal({
   open,
   onClose,
   onSuccess,
+  demoHandles,
 }: {
   open: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  /** Seeded identities, only supplied when the API has the demo switch on. */
+  demoHandles?: string[];
 }) {
   const { connect, select, wallets, publicKey, wallet } = useWallet();
   const [busy, setBusy] = useState(false);
@@ -494,6 +496,20 @@ export function WalletModal({
     }
   }
 
+  async function handleDemo(handle: string) {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.session(handle);
+      onSuccess();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : `Could not sign in as @${handle}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <BottomSheet open={open} onClose={onClose} title="Connect a wallet">
       <h2>Connect a wallet</h2>
@@ -520,6 +536,29 @@ export function WalletModal({
         <p className="l" style={{ fontSize: 13, marginTop: 12 }}>
           {err}
         </p>
+      )}
+      {demoHandles && demoHandles.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <p className="lbl" style={{ margin: 0 }}>
+            Demo identities
+          </p>
+          <p className="mu" style={{ fontSize: 13, margin: "4px 0 8px" }}>
+            No wallet needed on this instance. Pick a seeded account.
+          </p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {demoHandles.map((handle) => (
+              <button
+                key={handle}
+                type="button"
+                className="chip"
+                disabled={busy}
+                onClick={() => handleDemo(handle)}
+              >
+                @{handle}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       <div style={{ marginTop: 12 }}>
         <button
