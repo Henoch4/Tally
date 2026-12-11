@@ -4,14 +4,14 @@ import { serveStatic } from "hono/bun";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cmd, db, q } from "./db.ts";
+import { cmd, db, q, notifyCallResolved } from "./db.ts";
 import { evaluateCall, validateCallInput } from "./domain/calls.ts";
 import { computeTrackRecord, type TrackRecord } from "./domain/trackRecord.ts";
 import { detectAlphaByCircle } from "./domain/circleAlpha.ts";
 import { buildPreTradeCard } from "./domain/pretrade.ts";
 import { rankFeed } from "./domain/rank.ts";
 import { canClaimPacket, clampToPool, remainingPacketAmount } from "./domain/packets.ts";
-import type { Call, Identity } from "./domain/types.ts";
+import type { Call, CallStatus, Identity, NotificationType } from "./domain/types.ts";
 import { fetchPrices, fetchQuote } from "./solana/prices.ts";
 import { cachedTokenMetadata, getTokenMetadata, knownSymbolMints, knownTokenMints, syncTokenMetadata } from "./solana/tokenMetadata.ts";
 import { fetchCandles, resolvePool, type CandleTimeframe } from "./solana/candles.ts";
@@ -1324,6 +1324,7 @@ app.post("/api/prices/refresh", rateLimit("priceRefresh"), async (c) => {
       if (evaluation.changed) {
         cmd.resolveCall.run(evaluation.status, p.priceUsd, now, p.priceUsd, call.id);
         cmd.insertUpdate.run(rid("upd"), call.id, evaluation.kind!, evaluation.message!, p.priceUsd, 1, now);
+        notifyCallResolved(call, evaluation, p.priceUsd, now);
         resolved++;
       }
     }
@@ -1388,6 +1389,37 @@ app.get("/api/quote", rateLimit("general"), async (c) => {
     deeplink: `https://jup.ag/swap/SOL-${call.tokenMint}?amount=${amountLamports}`,
     note: "Tally never signs. The swap is handed to your wallet; you approve it there.",
   });
+});
+
+/* --------------------------------- notifications ---------------------------- */
+
+app.get("/api/notifications", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const unreadOnly = c.req.query("unread") === "1";
+  const items = q.notifications(me.id, unreadOnly);
+  return c.json({ items, unreadCount: q.unreadNotificationCount(me.id) });
+});
+
+app.get("/api/notifications/unread-count", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  return c.json({ unreadCount: q.unreadNotificationCount(me.id) });
+});
+
+app.post("/api/notifications/:id/read", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const notificationId = c.req.param("id");
+  const result = cmd.markNotificationRead.run(notificationId, me.id);
+  return c.json({ ok: true, changed: (result.changes ?? 0) > 0 });
+});
+
+app.post("/api/notifications/read-all", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+  const result = cmd.markAllNotificationsRead.run(me.id);
+  return c.json({ ok: true, changed: (result.changes ?? 0) > 0 });
 });
 
 /* --------------------------------- wallets -------------------------------- */

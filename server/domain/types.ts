@@ -210,3 +210,22 @@ export interface IndexerState {
   lastPriceUpdate: number | null;
   updatedAt: number;
 }
+
+export type NotificationType =
+  | "call_target"
+  | "call_invalidation"
+  | "call_exit"
+  | "call_new"
+  | "buy_fill"
+  | "buy_partial";
+
+export interface Notification {
+  id: string;
+  identityId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  data: { callId?: string; tokenSymbol?: string; tokenMint?: string; priceUsd?: number; status?: string } | null;
+  read: boolean;
+  createdAt: number;
+}

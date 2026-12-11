@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, useAsync, type Bootstrap, type Profile } from "./api.ts";
 import { WalletProvider } from "./components/WalletProvider";
 import { Splash, TallyLogo, WalletModal } from "./components/TallyUI.tsx";
@@ -14,6 +14,7 @@ import CircleDetail from "./pages/CircleDetail.tsx";
 import Packets from "./pages/Packets.tsx";
 import NewCall from "./pages/NewCall.tsx";
 import ProfilePage from "./pages/Profile.tsx";
+import NotificationBell from "./components/NotificationBell.tsx";
 
 interface AppCtx {
   me: Profile | null;
@@ -87,7 +88,19 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [walletOpen, setWalletOpen] = useState(false);
   const [fabMini, setFabMini] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<{
+    id: string;
+    type: string;
+    title: string;
+    body: string;
+    data: { callId?: string; tokenSymbol?: string; tokenMint?: string; priceUsd?: number; status?: string } | null;
+    read: boolean;
+    createdAt: number;
+  }[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -104,6 +117,25 @@ export default function App() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  const me = boot?.me ?? null;
+  const authenticated = !!me;
+
+  const refreshNotifications = async () => {
+    if (!authenticated) return;
+    try {
+      const { items, unreadCount } = await api.notifications(false);
+      setNotifications(items);
+      setUnreadCount(unreadCount);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  useEffect(() => {
+    if (!authenticated) return;
+    refreshNotifications();
+  }, [authenticated]);
+
   const logout = async () => {
     try {
       await api.authLogout();
@@ -113,8 +145,6 @@ export default function App() {
     reload();
   };
 
-  const me = boot?.me ?? null;
-  const authenticated = !!me;
   const isLanding = location.pathname === "/" || location.pathname === "/welcome";
   const hideFab = isLanding || location.pathname === "/new" || location.pathname.startsWith("/call/");
 
@@ -187,6 +217,38 @@ export default function App() {
                   </button>
                 )}
                 <DemoToggle />
+                {authenticated && (
+                  <NotificationBell
+                    unreadCount={unreadCount}
+                    open={notifOpen}
+                    onOpenChange={async (open) => {
+                      setNotifOpen(open);
+                      if (open) await refreshNotifications();
+                    }}
+                    onReadAll={() => {
+                      api.markAllNotificationsRead().then(() => {
+                        setUnreadCount(0);
+                        setNotifications([]);
+                      });
+                    }}
+                    notifications={notifications}
+                    onRead={(id) => {
+                      api.markNotificationRead(id);
+                      setNotifications((cur) => cur.map((n) => (n.id === id ? { ...n, read: true } : n)));
+                      setUnreadCount((c) => Math.max(0, c - 1));
+                    }}
+                    onOpenNotification={(id) => {
+                      setNotifOpen(false);
+                      api.markNotificationRead(id);
+                      setNotifications((cur) => cur.map((n) => (n.id === id ? { ...n, read: true } : n)));
+                      setUnreadCount((c) => Math.max(0, c - 1));
+                      const n = notifications.find((x) => x.id === id);
+                      if (n?.data?.callId) {
+                        navigate(`/call/${n.data.callId}`);
+                      }
+                    }}
+                  />
+                )}
               </div>
             </header>
 

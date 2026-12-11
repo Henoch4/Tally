@@ -412,6 +412,34 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  notifications: (unreadOnly = false) =>
+    jsonFetch<{
+      items: {
+        id: string;
+        identityId: string;
+        type: string;
+        title: string;
+        body: string;
+        data: {
+          callId?: string;
+          tokenSymbol?: string;
+          tokenMint?: string;
+          priceUsd?: number;
+          status?: string;
+        } | null;
+        read: boolean;
+        createdAt: number;
+      }[];
+      unreadCount: number;
+    }>(`/api/notifications?unread=${unreadOnly ? 1 : 0}`),
+  markNotificationRead: (id: string) =>
+    jsonFetch<{ ok: boolean; changed: boolean }>(`/api/notifications/${id}/read`, {
+      method: "POST",
+    }),
+  markAllNotificationsRead: () =>
+    jsonFetch<{ ok: boolean; changed: boolean }>("/api/notifications/read-all", {
+      method: "POST",
+    }),
 };
 
 /* --------------------------------- hooks --------------------------------- */

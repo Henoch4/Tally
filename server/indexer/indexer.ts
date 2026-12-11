@@ -6,7 +6,7 @@
  * simple polling loop; in production this would be a separate worker process.
  */
 import { evaluateCall } from "../domain/calls.ts";
-import { q, cmd } from "../db.ts";
+import { q, cmd, notifyCallResolved } from "../db.ts";
 import { fetchPrices } from "../solana/prices.ts";
 import { recordPrice, warmHistory } from "../solana/priceHistory.ts";
 
@@ -70,6 +70,7 @@ export async function runIndexerCycle(): Promise<void> {
             1,
             now
           );
+          notifyCallResolved(call, evaluation, p.priceUsd, now);
         }
       }
     }

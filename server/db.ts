@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
   Call,
+  CallStatus,
   CallUpdate,
   Circle,
   CircleInvite,
@@ -13,6 +14,8 @@ import type {
   Identity,
   IndexerState,
   LinkedWallet,
+  Notification,
+  NotificationType,
   Packet,
   PacketClaim,
   Token,
@@ -229,6 +232,9 @@ export function migrate(): void {
   db.exec("CREATE INDEX IF NOT EXISTS circle_subscriptions_circle ON circle_subscriptions(circle_id)");
   db.exec("CREATE INDEX IF NOT EXISTS circle_subscriptions_identity ON circle_subscriptions(identity_id)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS circle_subscriptions_unique ON circle_subscriptions(circle_id, identity_id)");
+  db.exec("CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, data TEXT, read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)");
+  db.exec("CREATE INDEX IF NOT EXISTS notifications_identity_read ON notifications(identity_id, read)");
+  db.exec("CREATE INDEX IF NOT EXISTS notifications_created_at ON notifications(created_at DESC)");
   db.exec("CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint)");
 }
 
@@ -309,6 +315,19 @@ function toUpdate(r: any): CallUpdate {
     message: r.message,
     priceAt: r.price_at ?? null,
     auto: bool(r.auto),
+    createdAt: r.created_at,
+  };
+}
+
+function toNotification(r: any): Notification {
+  return {
+    id: r.id,
+    identityId: r.identity_id,
+    type: r.type,
+    title: r.title,
+    body: r.body,
+    data: r.data ? JSON.parse(r.data) : null,
+    read: bool(r.read),
     createdAt: r.created_at,
   };
 }
@@ -510,6 +529,18 @@ export const q = {
   followersCount: (identityId: string): number =>
     (db.query("SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?").get(identityId) as any).n,
 
+  notifications: (identityId: string, unreadOnly = false) => {
+    const sql = unreadOnly
+      ? "SELECT * FROM notifications WHERE identity_id = ? AND read = 0 ORDER BY created_at DESC"
+      : "SELECT * FROM notifications WHERE identity_id = ? ORDER BY created_at DESC LIMIT 50";
+    return db.query(sql).all(identityId).map(toNotification);
+  },
+
+  unreadNotificationCount: (identityId: string): number =>
+    (db.query("SELECT COUNT(*) AS n FROM notifications WHERE identity_id = ? AND read = 0").get(
+      identityId,
+    ) as any).n,
+
   tokens: (): Token[] => db.query("SELECT * FROM tokens WHERE is_active = 1 ORDER BY symbol").all().map(toToken),
   token: (id: string): Token | null => {
     const r = db.query("SELECT * FROM tokens WHERE id = ?").get(id);
@@ -678,7 +709,77 @@ export const cmd = {
   resolveCall: db.prepare(
     `UPDATE calls SET status = ?, exit_price_usd = ?, closed_at = ?, current_price_usd = ? WHERE id = ?`,
   ),
+  insertNotification: db.prepare(
+    `INSERT INTO notifications (id, identity_id, type, title, body, data, read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+  ),
+  markNotificationRead: db.prepare(
+    `UPDATE notifications SET read = 1 WHERE id = ? AND identity_id = ?`,
+  ),
+  markAllNotificationsRead: db.prepare(
+    `UPDATE notifications SET read = 1 WHERE identity_id = ? AND read = 0`,
+  ),
 };
+
+/**
+ * When a call is auto-resolved (target hit, invalidation, or manual exit),
+ * notify the author and their followers (who have mirror alerts on).
+ * This is the single place that creates call-related notifications, so the
+ * indexer loop and the manual refresh endpoint both use it — and buying-era
+ * notifications (buy_fill, etc.) can be added here without touching either
+ * call site.
+ */
+export function notifyCallResolved(
+  call: Call,
+  evaluation: { status: CallStatus; kind: string | null; message: string | null },
+  priceUsd: number,
+  now: number,
+): void {
+  if (!evaluation.kind || !evaluation.message) return;
+
+  const typeMap: Record<string, NotificationType> = {
+    target: "call_target",
+    invalidation: "call_invalidation",
+    exited: "call_exit",
+  };
+  const type = typeMap[evaluation.kind];
+  if (!type) return;
+
+  const author = q.identity(call.authorId);
+  const symbol = call.tokenSymbol;
+  const title =
+    type === "call_target"
+      ? `Target hit: ${symbol}`
+      : type === "call_invalidation"
+        ? `Invalidation hit: ${symbol}`
+        : `Call exited: ${symbol}`;
+  const body = evaluation.message;
+
+  const recipients = new Set<string>([call.authorId]);
+  for (const f of q.follows(author?.id ?? "")) {
+    if (f.mirrorAlerts) recipients.add(f.followerId);
+  }
+
+  const data = JSON.stringify({
+    callId: call.id,
+    tokenSymbol: symbol,
+    tokenMint: call.tokenMint,
+    priceUsd,
+    status: evaluation.status,
+  });
+
+  for (const identityId of recipients) {
+    cmd.insertNotification.run(
+      `ntf_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+      identityId,
+      type,
+      title,
+      body,
+      data,
+      now,
+    );
+  }
+}
 
 export function wipe(): void {
   db.exec(`
@@ -695,7 +796,8 @@ export function wipe(): void {
     DELETE FROM circle_invites;
     DELETE FROM circle_join_requests;
     DELETE FROM indexer_state;
+    DELETE FROM notifications;
   `);
 }
 
-export { toCall, toIdentity, toCircle, toCircleInvite, toCircleJoinRequest, toIndexerState, toPacket };
+export { toCall, toIdentity, toCircle, toCircleInvite, toCircleJoinRequest, toIndexerState, toNotification, toPacket };
