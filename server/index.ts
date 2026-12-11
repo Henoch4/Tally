@@ -1617,10 +1617,6 @@ app.post("/api/indexer/stop", (c) => {
 });
 
 
-// Unknown API paths must not fall through to index.html with a 200 — that turns
-// a typo into a successful request that returns HTML.
-app.all("/api/*", (c) => c.json({ error: "unknown endpoint" }, 404));
-
 /* --------------------------------- auth -------------------------------- */
 
 app.get("/api/auth/me", (c) => {
@@ -1633,6 +1629,11 @@ app.post("/api/auth/logout", (c) => {
   deleteCookie(c, COOKIE, { path: "/" });
   return c.json({ loggedOut: true });
 });
+
+// Unknown API paths must not fall through to index.html with a 200 — that turns
+// a typo into a successful request that returns HTML. Registered last, after
+// every /api route above, so it cannot shadow real handlers.
+app.all("/api/*", (c) => c.json({ error: "unknown endpoint" }, 404));
 
 // Production: serve the built SPA. In dev, Vite serves it on :5173.
 // User-uploaded profile images (served from ./data/uploads; SPA fallback must
