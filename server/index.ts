@@ -320,6 +320,8 @@ app.get("/api/bootstrap", (c) => {
     follows: me ? q.follows(me.id) : [],
     myCircleIds: me ? q.circlesFor(me.id).map((m) => m.circleId) : [],
     demo: { identitySwitch: DEMO_SWITCH },
+    /** True when this process booted with DEMO_MODE=1 (seeded, wipes on boot). */
+    instanceDemo: process.env.DEMO_MODE === "1",
     sessionReset: Boolean((c as any).get("sessionReset")),
     serverTime: Date.now(),
   });

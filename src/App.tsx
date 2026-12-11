@@ -149,7 +149,7 @@ export default function App() {
           Skip to content
         </a>
 
-        {import.meta.env.VITE_DEMO_MODE === "1" && <DemoBanner />}
+        {(import.meta.env.VITE_DEMO_MODE === "1" || boot?.instanceDemo === true) && <DemoBanner />}
 
         {showSplash && <Splash onDone={() => setShowSplash(false)} />}
 

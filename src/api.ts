@@ -185,6 +185,8 @@ export interface Bootstrap {
   follows: { followerId: string; followeeId: string; mirrorAlerts: boolean }[];
   myCircleIds?: string[];
   demo?: { identitySwitch: boolean };
+  /** True when the API process itself is a demo instance (DEMO_MODE=1). */
+  instanceDemo?: boolean;
   /** Set when a stale cookie pointed at an identity that no longer exists. */
   sessionReset?: boolean;
   serverTime: number;
