@@ -199,7 +199,21 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  let body: any = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // A static host (e.g. Vercel without an API rewrite) answers /api/* with
+      // the SPA HTML page. Say that plainly instead of surfacing a JSON parse
+      // error the reader can't act on.
+      throw new Error(
+        `API unavailable at ${url} — the server returned ${
+          res.headers.get("content-type") ?? "an unknown content type"
+        } instead of JSON. The API is not reachable from this host.`,
+      );
+    }
+  }
   if (!res.ok) {
     const message = body?.error ?? `request failed (${res.status})`;
     throw new Error(message);
