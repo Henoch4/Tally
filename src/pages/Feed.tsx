@@ -67,6 +67,60 @@ export default function Feed() {
     };
   }, []);
 
+  /**
+   * Charts fill in on their own. The server records history from a free API
+   * that only allows a few calls at a time, so a cold instance has no series
+   * for the first minute or two. Poll until every visible token has one, then
+   * stop — no point asking forever.
+   */
+  useEffect(() => {
+    if (items.length === 0) return;
+    const missing = () => {
+      const need = new Set<string>();
+      for (const item of items) {
+        if (!item.spark || item.spark.length < 4) need.add(item.call.tokenMint);
+      }
+      return [...need];
+    };
+    if (missing().length === 0) return;
+
+    let cancelled = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const tick = async () => {
+      if (cancelled) return;
+      const want = missing();
+      if (want.length === 0) return;
+      try {
+        const res = await api.sparks(want);
+        if (cancelled) return;
+        const filled = Object.entries(res.sparks).filter(([, series]) => series.length >= 4);
+        if (filled.length > 0) {
+          const lookup = new Map<string, number[]>(filled);
+          setItems((prev) =>
+            prev.map((item) => {
+              const series = lookup.get(item.call.tokenMint);
+              return series ? { ...item, spark: series } : item;
+            }),
+          );
+        }
+      } catch {
+        // Offline or throttled: try again next tick, up to the cap.
+      }
+      attempt += 1;
+      if (attempt < 12 && missing().length > 0) {
+        timer = setTimeout(tick, attempt < 4 ? 6_000 : 15_000);
+      }
+    };
+
+    timer = setTimeout(tick, 2_500);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [items]);
+
   useEffect(() => {
     const box = tabsRef.current;
     const ind = indRef.current;

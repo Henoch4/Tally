@@ -4,5 +4,7 @@ dist/
 *.db-journal
 *.db-wal
 *.db-shm
+data/pool-cache.json
+data/uploads/
 .DS_Store
 .env

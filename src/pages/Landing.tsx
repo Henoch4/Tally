@@ -123,7 +123,13 @@ export default function Landing({
                   </div>
                   <DeltaBadge pl={6.2} />
                 </div>
-                <CallChart id="preview-sol" symbol="SOL" plPct={6.2} targetLabel="Target 210" />
+                <CallChart
+                  id="preview-sol"
+                  symbol="SOL"
+                  plPct={6.2}
+                  targetLabel="Target 210"
+                  preview
+                />
                 <p className="th">SOL holds the 142 shelf and retests 210 before the January unlock.</p>
                 <div className="tags">
                   <span>14 Jan</span>

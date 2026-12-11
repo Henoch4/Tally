@@ -5,6 +5,7 @@
  */
 import { cmd, db, wipe } from "./db.ts";
 import { fetchPrices } from "./solana/prices.ts";
+import { warmHistory } from "./solana/priceHistory.ts";
 import { EXIT_DELAY_MINUTES } from "./domain/pretrade.ts";
 import type { CallStatus, Horizon, SizeBand, Visibility } from "./domain/types.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -628,6 +629,19 @@ for (const p of PACKETS) {
   );
 }
 
+/* ---------------------------- price history --------------------------- */
+
+/**
+ * Backfill real hourly closes so charts have a series to draw. This runs in the
+ * background: the free candle API allows a handful of calls per window, so
+ * awaiting a dozen of them here would hold the demo's first paint hostage for
+ * minutes. Cards say "No price history yet" and fill in as the queue drains.
+ *
+ * Nothing is fabricated to fill the gap — an empty chart is honest.
+ */
+const historyMints = [...new Set(Object.values(TOKENS).map((t) => t.mint))];
+warmHistory(historyMints);
+
 /* ------------------------------- tokens ------------------------------ */
 
 const TOKENS_SEED = [
@@ -658,9 +672,11 @@ const counts = {
   calls: (db.query("SELECT COUNT(*) n FROM calls").get() as any).n,
   updates: (db.query("SELECT COUNT(*) n FROM call_updates").get() as any).n,
   packets: (db.query("SELECT COUNT(*) n FROM packets").get() as any).n,
+  pricePoints: (db.query("SELECT COUNT(*) n FROM price_history").get() as any).n,
 };
 
 console.log("seeded:", counts);
+console.log(`price history: backfilling ${historyMints.length} mints in the background`);
 console.log(
   `entry prices anchored to live feed for ${livePrices.length}/${Object.keys(TOKENS).length} tokens${
     livePrices.length === 0 ? " — OFFLINE, using fallback table" : ""

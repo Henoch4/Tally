@@ -210,6 +210,12 @@ export function migrate(): void {
   db.exec("CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, mint TEXT NOT NULL UNIQUE, symbol TEXT NOT NULL, decimals INTEGER NOT NULL DEFAULT 9, is_active INTEGER NOT NULL DEFAULT 1, reserve_balance REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
   db.exec("CREATE INDEX IF NOT EXISTS tokens_mint ON tokens(mint)");
   db.exec("CREATE TABLE IF NOT EXISTS indexer_state (id TEXT PRIMARY KEY, last_block_slot INTEGER, last_price_update INTEGER, updated_at INTEGER NOT NULL)");
+  // Price snapshots. The indexer has always written here, but the table was
+  // never created, so every cycle failed and no series existed to draw.
+  // (mint, recorded_at) is the natural key — one snapshot per mint per minute.
+  db.exec("CREATE TABLE IF NOT EXISTS price_history (id INTEGER PRIMARY KEY AUTOINCREMENT, mint TEXT NOT NULL, price_usd REAL NOT NULL, source TEXT NOT NULL, recorded_at INTEGER NOT NULL)");
+  db.exec("CREATE INDEX IF NOT EXISTS price_history_mint_time ON price_history(mint, recorded_at)");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS price_history_mint_at ON price_history(mint, recorded_at)");
   // Packet escrow addresses: each packet gets its own escrow wallet for non-custodial settlement.
   ensureColumn("packets", "escrow_address", "escrow_address TEXT");
   db.exec("CREATE TABLE IF NOT EXISTS circle_invites (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL REFERENCES circles(id) ON DELETE CASCADE, inviter_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE, code TEXT NOT NULL UNIQUE, uses_remaining INTEGER NOT NULL DEFAULT 1, max_uses INTEGER NOT NULL DEFAULT 1, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER)");
@@ -517,6 +523,43 @@ export const q = {
   indexerState: (): IndexerState | null => {
     const r = db.query("SELECT * FROM indexer_state WHERE id = 'main'").get();
     return r ? toIndexerState(r) : null;
+  },
+
+  /** The most recent tick for a mint, whatever source wrote it. */
+  latestPrice: (mint: string): { priceUsd: number; recordedAt: number; source: string } | null => {
+    const r = db
+      .query("SELECT price_usd, recorded_at, source FROM price_history WHERE mint = ? ORDER BY recorded_at DESC LIMIT 1")
+      .get(mint) as any;
+    return r ? { priceUsd: r.price_usd, recordedAt: r.recorded_at, source: r.source } : null;
+  },
+
+  /** Oldest→newest price snapshots for a mint, capped to the last `limit`. */
+  priceHistory: (mint: string, since: number, limit = 120): { at: number; priceUsd: number }[] => {
+    const rows = db
+      .query("SELECT recorded_at, price_usd FROM price_history WHERE mint = ? AND recorded_at >= ? ORDER BY recorded_at DESC LIMIT ?")
+      .all(mint, since, limit) as any[];
+    return rows.reverse().map((r) => ({ at: r.recorded_at, priceUsd: r.price_usd }));
+  },
+
+  /** Same as priceHistory for many mints in one query, keyed by mint. */
+  priceHistoryFor: (mints: string[], since: number, limit = 120): Map<string, { at: number; priceUsd: number }[]> => {
+    const out = new Map<string, { at: number; priceUsd: number }[]>();
+    if (mints.length === 0) return out;
+    const placeholders = mints.map(() => "?").join(",");
+    const rows = db
+      .query(
+        `SELECT mint, recorded_at, price_usd FROM price_history
+         WHERE mint IN (${placeholders}) AND recorded_at >= ?
+         ORDER BY mint, recorded_at DESC`,
+      )
+      .all(...mints, since) as any[];
+    for (const r of rows) {
+      const list = out.get(r.mint) ?? [];
+      if (list.length < limit) list.push({ at: r.recorded_at, priceUsd: r.price_usd });
+      out.set(r.mint, list);
+    }
+    for (const [mint, list] of out) out.set(mint, list.reverse());
+    return out;
   },
 
   circleInvites: (circleId: string): CircleInvite[] =>

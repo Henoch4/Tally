@@ -261,6 +261,11 @@ export function CallChart({
   width = 380,
   height = 170,
   scrubbable = false,
+  points,
+  entry,
+  target,
+  invalidation,
+  preview = false,
 }: {
   id: string;
   symbol: string;
@@ -269,29 +274,100 @@ export function CallChart({
   width?: number;
   height?: number;
   scrubbable?: boolean;
+  /**
+   * Real recorded closes, oldest → newest. When absent the chart says so
+   * instead of drawing invented noise — the old seeded random walk looked
+   * like a chart but carried no information.
+   */
+  points?: number[];
+  entry?: number;
+  target?: number | null;
+  invalidation?: number;
+  /** Decorative only: marketing surfaces with no call behind them. */
+  preview?: boolean;
 }) {
   const gradId = useId().replace(/:/g, "");
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [scrubPt, setScrubPt] = useState<{ x: number; y: number; pct: number; day: number } | null>(null);
+  const [scrubPt, setScrubPt] = useState<{ x: number; y: number; pct: number; label: string } | null>(
+    null,
+  );
 
-  const N = 40;
   const up = plPct >= 0;
-  const Y = (v: number) => height - 20 - (v / 100) * (height - 40);
-  const r = seededRand(hashStr(id) * 131 + 7);
-  let v = 44;
-  const pts: [number, number][] = [];
-  const vals: number[] = [];
-  for (let i = 0; i < N; i++) {
-    v += (r() - 0.5) * 9 + ((up ? 64 : 34) - v) * (i / N) * 0.12;
-    v = Math.max(22, Math.min(80, v));
-    vals.push(v);
-    pts.push([10 + (i / (N - 1)) * (width - 34), Y(v)]);
+  const col = up ? "#2DD36F" : "#FF5468";
+
+  const series = points && points.length >= 4 ? points : null;
+  const hasReal = series !== null;
+
+  if (!hasReal && !preview) {
+    return (
+      <div className="ch" style={{ height }}>
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "grid",
+            placeContent: "center",
+            gap: 6,
+            textAlign: "center",
+          }}
+        >
+          <span className="mu" style={{ fontSize: 12, fontWeight: 600 }}>
+            No price history yet
+          </span>
+          <span className="mu" style={{ fontSize: 11, opacity: 0.7 }}>
+            Recording from {new Date().toLocaleDateString()}
+          </span>
+        </div>
+      </div>
+    );
   }
 
+  // Decorative preview keeps the old generator; real charts use the series.
+  let vals: number[];
+  if (series) {
+    vals = series;
+  } else {
+    const r = seededRand(hashStr(id) * 131 + 7);
+    vals = [];
+    let v = 44;
+    for (let i = 0; i < 40; i++) {
+      v += (r() - 0.5) * 9 + ((up ? 64 : 34) - v) * (i / 40) * 0.12;
+      v = Math.max(22, Math.min(80, v));
+      vals.push(v);
+    }
+  }
+
+  // Scale to the data, including the call's own levels so the target and
+  // invalidation guides sit where they actually are.
+  const levels = [entry, target ?? undefined, invalidation].filter(
+    (n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0,
+  );
+  const all = [...vals, ...levels];
+  const rawMin = Math.min(...all);
+  const rawMax = Math.max(...all);
+  const pad = (rawMax - rawMin) * 0.16 || rawMax * 0.02 || 1;
+  const lo = rawMin - pad;
+  const hi = rawMax + pad;
+  const Y = (v: number) => height - 12 - ((v - lo) / (hi - lo || 1)) * (height - 26);
+  const X = (i: number) => 10 + (i / Math.max(1, vals.length - 1)) * (width - 20);
+
+  const pts: [number, number][] = vals.map((v, i) => [X(i), Y(v)]);
   const d = pts.map((q, i) => (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1)).join("");
   const last = pts[pts.length - 1]!;
-  const entryPt = pts[9]!;
-  const col = up ? "#2DD36F" : "#FF5468";
+  // The entry marker is the recorded point closest to the call's entry price,
+  // not a fixed index like the old version used.
+  let entryIdx = 0;
+  if (series && typeof entry === "number" && entry > 0) {
+    let best = Infinity;
+    vals.forEach((v, i) => {
+      const dist = Math.abs(v - entry);
+      if (dist < best) {
+        best = dist;
+        entryIdx = i;
+      }
+    });
+  }
+  const entryPt = pts[Math.min(entryIdx, pts.length - 1)] ?? pts[0]!;
 
   const handlePointer = (ev: React.PointerEvent<SVGSVGElement>) => {
     if (!scrubbable || !svgRef.current) return;
@@ -309,10 +385,14 @@ export function CallChart({
       }
     });
     const q = pts[bestIdx]!;
-    const e = (vals[vals.length - 1] ?? 44) - (vals[9] ?? 44);
-    const den = Math.abs(e) < 3 ? 3 : e;
-    const pc = plPct * (((vals[bestIdx] ?? 44) - (vals[9] ?? 44)) / den);
-    setScrubPt({ x: q[0], y: q[1], pct: pc, day: bestIdx + 1 });
+    const first = vals[0] ?? 1;
+    const pc = ((vals[bestIdx] ?? first) - first) / first * 100;
+    setScrubPt({
+      x: q[0],
+      y: q[1],
+      pct: pc,
+      label: `${vals.length} pts`,
+    });
   };
 
   return (
@@ -335,15 +415,31 @@ export function CallChart({
             <stop offset="1" stopColor={col} stopOpacity="0" />
           </linearGradient>
         </defs>
-        <line x1="0" x2={width} y1={Y(88)} y2={Y(88)} stroke="#2DD36F" strokeDasharray="3 5" opacity=".55" />
-        <line x1="0" x2={width} y1={Y(12)} y2={Y(12)} stroke="#FF5468" strokeDasharray="3 5" opacity=".55" />
-        <text x={width - 10} textAnchor="end" y={Y(88) - 6} fontSize="11" fontWeight="700" fill="#8e8e99">
-          {targetLabel}
-        </text>
-        <text x={width - 10} textAnchor="end" y={Y(12) - 6} fontSize="11" fontWeight="700" fill="#8e8e99">
-          Invalidation
-        </text>
-        <path d={`${d}L${last[0]} ${height}L10 ${height}Z`} fill={`url(#${gradId})`} />
+        {typeof target === "number" && target > 0 && (
+          <>
+            <line x1="0" x2={width} y1={Y(target)} y2={Y(target)} stroke="#2DD36F" strokeDasharray="3 5" opacity=".5" />
+            <text x={width - 10} textAnchor="end" y={Y(target) - 6} fontSize="11" fontWeight="700" fill="#8e8e99">
+              {targetLabel}
+            </text>
+          </>
+        )}
+        {typeof invalidation === "number" && invalidation > 0 && (
+          <>
+            <line
+              x1="0"
+              x2={width}
+              y1={Y(invalidation)}
+              y2={Y(invalidation)}
+              stroke="#FF5468"
+              strokeDasharray="3 5"
+              opacity=".5"
+            />
+            <text x={width - 10} textAnchor="end" y={Y(invalidation) - 6} fontSize="11" fontWeight="700" fill="#8e8e99">
+              Invalidation
+            </text>
+          </>
+        )}
+        <path d={`${d}L${last[0]} ${height}L${pts[0]![0]} ${height}Z`} fill={`url(#${gradId})`} />
         <path
           className="cl"
           pathLength={1}
@@ -369,7 +465,7 @@ export function CallChart({
               fill="#fff"
             >
               {scrubPt.pct >= 0 ? "+" : "−"}
-              {Math.abs(scrubPt.pct).toFixed(1)}% · day {scrubPt.day}
+              {Math.abs(scrubPt.pct).toFixed(1)}% · {scrubPt.label}
             </text>
           </g>
         )}

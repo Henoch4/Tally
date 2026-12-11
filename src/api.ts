@@ -84,6 +84,8 @@ export interface CallView {
   canView: boolean;
   score?: number;
   reasons?: string[];
+  /** Real recorded closes for the sparkline, oldest → newest. */
+  spark?: number[];
 }
 
 export interface Update {
@@ -246,11 +248,24 @@ export const api = {
     jsonFetch<{ avatarUrl: null; profile: Profile | null }>("/api/profile/avatar", { method: "DELETE" }),
 
   getDemoMode: () => jsonFetch<{ demoMode: boolean }>("/api/settings/demo-mode"),
+  candles: (mint: string, tf: "minute" | "hour" | "day" = "hour", limit = 90) =>
+    jsonFetch<{
+      mint: string;
+      timeframe: string;
+      candles: { t: number; o: number; h: number; l: number; c: number; v: number }[];
+      pool: { dex: string; liquidityUsd: number; priceUsd: number; symbol: string } | null;
+      degraded: boolean;
+    }>(`/api/candles/${encodeURIComponent(mint)}?tf=${tf}&limit=${limit}`),
   setDemoMode: (enable: boolean) =>
     jsonFetch<{ demoMode: boolean }>("/api/settings/demo-mode", {
       method: "POST",
       body: JSON.stringify({ enable }),
     }),
+  /** Sparklines already stored server-side. Fast; may omit mints not yet warm. */
+  sparks: (mints: string[]) =>
+    jsonFetch<{ sparks: { [mint: string]: number[] } }>(
+      `/api/sparks?mints=${encodeURIComponent(mints.join(","))}`,
+    ),
   walletNonce: (address: string) =>
     jsonFetch<{ nonce: string; message: string }>("/api/wallets/nonce", {
       method: "POST",

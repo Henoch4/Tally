@@ -1,7 +1,122 @@
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, timeAgo, usd, useAsync } from "../api.ts";
 import { Avatar, CallChart, DeltaBadge, RiskBarProto, TokenBadge } from "../components/TallyUI.tsx";
 import { Spinner } from "../components/ui.tsx";
+
+/* ---------------------------- real price chart ---------------------------- */
+
+const DETAIL_TIMEFRAMES = [
+  { key: "1D", tf: "minute" as const, limit: 96 },
+  { key: "1W", tf: "hour" as const, limit: 168 },
+  { key: "1M", tf: "hour" as const, limit: 720 },
+  { key: "ALL", tf: "day" as const, limit: 365 },
+];
+
+function CandlesChart({
+  mint,
+  symbol,
+  plPct,
+  targetLabel,
+  entry,
+  target,
+  invalidation,
+}: {
+  mint: string;
+  symbol: string;
+  plPct: number;
+  targetLabel: string;
+  entry: number;
+  target: number | null;
+  invalidation: number;
+}) {
+  const [frame, setFrame] = useState(DETAIL_TIMEFRAMES[1]!);
+  const [retry, setRetry] = useState(0);
+  const { data, loading } = useAsync(
+    () => api.candles(mint, frame.tf, frame.limit),
+    [mint, frame.key, retry],
+  );
+
+  // The candle API throttles hard, so an empty series is usually "try again in
+  // a moment", not "this token has no prices". Retry a few times before saying
+  // so, otherwise the chart looks broken for no reason.
+  useEffect(() => {
+    if (loading || !data?.degraded || retry >= 4) return;
+    const wait = 6_000 * (retry + 1);
+    const timer = setTimeout(() => setRetry((n) => n + 1), wait);
+    return () => clearTimeout(timer);
+  }, [data, loading, retry]);
+
+  const candles = data?.candles ?? [];
+  const points = candles.map((c) => c.c);
+  const stamp = (t: number) =>
+    frame.tf === "day"
+      ? new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+      : new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+  // Four evenly spaced ticks, like the reference: start, thirds, end.
+  const ticks = candles.length
+    ? [0, 1, 2, 3].map((i) => candles[Math.floor(((candles.length - 1) * i) / 3)]!).map((c) => stamp(c.t))
+    : [];
+
+  return (
+    <>
+      <div style={{ marginTop: 6, opacity: loading && !candles.length ? 0.5 : 1 }}>
+        <CallChart
+          id={`${mint}-${frame.key}`}
+          symbol={symbol}
+          plPct={plPct}
+          targetLabel={targetLabel}
+          width={380}
+          height={220}
+          scrubbable
+          points={points}
+          entry={entry}
+          target={target}
+          invalidation={invalidation}
+        />
+      </div>
+
+      {ticks.length > 0 && (
+        <div
+          className="mu"
+          style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginTop: 2 }}
+        >
+          {ticks.map((label, i) => (
+            <span key={i}>{label}</span>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap" }}>
+        {DETAIL_TIMEFRAMES.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            className="chip"
+            aria-pressed={frame.key === f.key}
+            onClick={() => setFrame(f)}
+            style={{ minHeight: 36 }}
+          >
+            {f.key}
+          </button>
+        ))}
+      </div>
+
+      {data && (
+        <p className="mu" style={{ fontSize: 11, marginTop: 8 }}>
+          {data.pool
+            ? `Real ${data.pool.symbol || symbol} candles · ${data.pool.dex} pool${
+                data.pool.liquidityUsd > 0
+                  ? `, $${Math.round(data.pool.liquidityUsd).toLocaleString()} liquidity`
+                  : ""
+              }`
+            : "No liquid pool found for this mint."}
+        </p>
+      )}
+    </>
+  );
+}
 
 export default function CallDetail() {
   const { id } = useParams();
@@ -57,14 +172,14 @@ export default function CallDetail() {
           <DeltaBadge pl={delta} />
         </div>
         <div style={{ marginTop: 6 }}>
-          <CallChart
-            id={call.id}
+          <CandlesChart
+            mint={call.tokenMint}
             symbol={call.tokenSymbol}
             plPct={delta}
             targetLabel={targetLabel}
-            width={380}
-            height={220}
-            scrubbable
+            entry={call.entryPriceUsd}
+            target={call.targetPriceUsd}
+            invalidation={call.invalidationPriceUsd}
           />
         </div>
         <RiskBarProto

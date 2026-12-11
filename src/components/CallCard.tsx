@@ -43,7 +43,16 @@ export default function CallCard({
         <DeltaBadge pl={delta} />
       </div>
 
-      <CallChart id={call.id} symbol={call.tokenSymbol} plPct={delta} targetLabel={targetLabel} />
+      <CallChart
+        id={call.id}
+        symbol={call.tokenSymbol}
+        plPct={delta}
+        targetLabel={targetLabel}
+        points={item.spark}
+        entry={call.entryPriceUsd}
+        target={call.targetPriceUsd}
+        invalidation={call.invalidationPriceUsd}
+      />
 
       <p className="th">{call.thesis}</p>
 

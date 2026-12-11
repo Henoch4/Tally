@@ -14,6 +14,8 @@ import { canClaimPacket, clampToPool, remainingPacketAmount } from "./domain/pac
 import type { Call, Identity } from "./domain/types.ts";
 import { fetchPrices, fetchQuote } from "./solana/prices.ts";
 import { cachedTokenMetadata, getTokenMetadata, knownSymbolMints, knownTokenMints, syncTokenMetadata } from "./solana/tokenMetadata.ts";
+import { fetchCandles, resolvePool, type CandleTimeframe } from "./solana/candles.ts";
+import { persistCandles, sparkFor, sparksFor, warmHistory } from "./solana/priceHistory.ts";
 import { consumeNonce, isValidAddress, issueNonce, verifySignature } from "./solana/wallets.ts";
 import { settleClaim, getEscrowAddress, getEscrowBalance } from "./solana/settlement.ts";
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -285,6 +287,8 @@ function callView(call: Call, viewer: Identity, records = recordCache(), now = D
     circle: circle ? { id: circle.id, slug: circle.slug, name: circle.name } : null,
     pretrade: buildPreTradeCard(call, now),
     canView: canView(call, viewer),
+    /** Real recorded closes, oldest → newest. Empty means no series yet. */
+    spark: sparkFor(call.tokenMint),
   };
 }
 
@@ -391,6 +395,11 @@ app.get("/api/feed", rateLimit("feed"), (c) => {
 
   const page = ranked.slice(startIndex, startIndex + limit);
   const nextCursor = page[limit - 1]?.call.entryAt ?? null;
+
+  // Fill any missing series in the background. The free candle API allows only
+  // a few calls at a time, so this cannot happen inline — the cards render
+  // "No price history yet" and then fill in as the queue works through them.
+  warmHistory(page.map((item) => item.call.tokenMint));
 
   return c.json({
     items: page.map((item) => ({
@@ -1489,6 +1498,55 @@ app.get("/api/reserve/proof", async (c) => {
 });
 
 /* --------------------------------- tokens -------------------------------- */
+
+/* ------------------------------- price series ------------------------------ */
+
+/**
+ * Real candles for the chart. `tf` is minute | hour | day; anything else falls
+ * back to hour rather than erroring, because a chart is not worth a 400.
+ */
+app.get("/api/candles/:mint", rateLimit("feed"), async (c) => {
+  const mint = c.req.param("mint");
+  const tfParam = c.req.query("tf");
+  const timeframe: CandleTimeframe = tfParam === "minute" || tfParam === "day" ? tfParam : "hour";
+  const requested = Number(c.req.query("limit") ?? 90);
+  const limit = Number.isFinite(requested) ? Math.min(Math.max(Math.round(requested), 10), 400) : 90;
+
+  // Impatient on purpose: a chart request must answer in well under a second.
+  // The background warmup does the patient retrying and fills this cache.
+  const candles = await fetchCandles(mint, timeframe, limit, false);
+  const pool = await resolvePool(mint, false);
+  // Opening a call is enough to fill the feed's sparkline for that token.
+  if (candles.length > 0) persistCandles(mint, candles);
+  else warmHistory([mint]);
+  return c.json({
+    mint,
+    timeframe,
+    candles,
+    pool: pool
+      ? { dex: pool.dex, liquidityUsd: pool.liquidityUsd, priceUsd: pool.priceUsd, symbol: pool.symbol }
+      : null,
+    // Explicit, not implied: the client renders "no series yet" instead of
+    // inventing a curve.
+    degraded: candles.length === 0,
+  });
+});
+
+/**
+ * Sparklines for many mints at once. Reads only what is already stored, so it
+ * is fast enough to poll while a cold instance fills its history in the
+ * background.
+ */
+app.get("/api/sparks", rateLimit("feed"), (c) => {
+  const mints = (c.req.query("mints") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 120);
+  if (mints.length === 0) return c.json({ sparks: {} as Record<string, number[]> });
+  warmHistory(mints);
+  return c.json({ sparks: sparksFor(mints) });
+});
 
 /* ---------------------------- token metadata ------------------------------- */
 

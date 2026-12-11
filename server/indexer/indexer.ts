@@ -6,8 +6,9 @@
  * simple polling loop; in production this would be a separate worker process.
  */
 import { evaluateCall } from "../domain/calls.ts";
-import { db, q, cmd } from "../db.ts";
+import { q, cmd } from "../db.ts";
 import { fetchPrices } from "../solana/prices.ts";
+import { recordPrice, warmHistory } from "../solana/priceHistory.ts";
 
 const POLL_INTERVAL_MS = 60_000; // Poll prices every 60 seconds
 
@@ -41,14 +42,8 @@ export async function runIndexerCycle(): Promise<void> {
   const now = Date.now();
 
   for (const p of prices) {
-    // Store price in history table
-    try {
-      db.prepare(
-        `INSERT INTO price_history (mint, price_usd, source, recorded_at) VALUES (?, ?, ?, ?)`
-      ).run(p.mint, p.priceUsd, p.source, now);
-    } catch (err) {
-      console.error("[indexer] Failed to insert price history:", err);
-    }
+    // Store price in history table (one tick per mint per cycle)
+    recordPrice(p.mint, p.priceUsd, p.source, now);
 
     // Update ALL calls with this mint (open and closed)
     const callsToUpdate = allCalls.filter((c) => c.tokenMint === p.mint);
@@ -80,6 +75,10 @@ export async function runIndexerCycle(): Promise<void> {
     }
   }
   indexerLastRefresh = now;
+
+  // Keep the historical series warm. Cheap when everything is already covered;
+  // it only queues network work for mints that still have no chart.
+  warmHistory(mints);
 }
 
 /**
