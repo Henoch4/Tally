@@ -3,11 +3,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://scenarios-competitive-smtp-mens.trycloudflare.com/api/:path*"
+      "destination": "https://tally-api-j35v.onrender.com/api/:path*"
     },
     {
       "source": "/uploads/:path*",
-      "destination": "https://scenarios-competitive-smtp-mens.trycloudflare.com/uploads/:path*"
+      "destination": "https://tally-api-j35v.onrender.com/uploads/:path*"
     },
     {
       "source": "/(.*)",
