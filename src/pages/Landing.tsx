@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { Avatar, CallChart, DeltaBadge, RiskBarProto, TallyLogo, TokenBadge } from "../components/TallyUI.tsx";
+import { DemoToggle } from "../components/DemoToggle.tsx";
 
 const MARKS: [number, number, number][] = [
   [2, 6, -12],
@@ -58,9 +59,12 @@ export default function Landing({
         <Link to="/" aria-label="Tally">
           <TallyLogo size={40} />
         </Link>
-        <Link className="btn sm dk" to="/feed">
-          Enter app
-        </Link>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Link className="btn sm dk" to="/feed">
+            Enter app
+          </Link>
+          <DemoToggle />
+        </div>
       </div>
 
       <section className="hero">

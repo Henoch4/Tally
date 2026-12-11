@@ -3,9 +3,25 @@ import { api } from "../api.ts";
 import { useApp } from "../App";
 
 export function DemoToggle() {
-  const { me, reloadBoot } = useApp();
+  const { me, reloadBoot, authenticated, openWallet } = useApp();
   const [demoMode, setDemoModeState] = useState(me?.demoMode ?? true);
   const [toggling, setToggling] = useState(false);
+
+  if (!authenticated) {
+    // Rendered but gated: clicking prompts wallet connect. Once signed in,
+    // the same button becomes the demo/real switch.
+    return (
+      <button
+        type="button"
+        onClick={openWallet}
+        className="btn sm pr bg-white/[0.05] text-muted hover:bg-white/[0.10]"
+        title="Sign in to toggle demo / real mode"
+        aria-label="Sign in to toggle demo or real mode"
+      >
+        Demo
+      </button>
+    );
+  }
 
   const toggle = async () => {
     const next = !demoMode;

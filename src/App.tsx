@@ -164,7 +164,7 @@ export default function App() {
               <Link to="/feed" aria-label="Tally home">
                 <TallyLogo size={38} />
               </Link>
-              <div>
+              <div className="flex items-center gap-2">
                 {authenticated ? (
                   <>
                     <button
@@ -176,7 +176,6 @@ export default function App() {
                     >
                       {walletLabel}
                     </button>
-                    <DemoToggle />
                   </>
                 ) : (
                   <button
@@ -187,6 +186,7 @@ export default function App() {
                     Connect
                   </button>
                 )}
+                <DemoToggle />
               </div>
             </header>
 
