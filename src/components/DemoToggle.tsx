@@ -4,8 +4,11 @@ import { useApp } from "../App";
 
 export function DemoToggle() {
   const { me, reloadBoot, authenticated, openWallet } = useApp();
-  const [demoMode, setDemoModeState] = useState(me?.demoMode ?? true);
+  // Follow the server value. Boot arrives after first paint, so a local
+  // override only covers the moment between click and reload.
+  const [override, setOverride] = useState<boolean | null>(null);
   const [toggling, setToggling] = useState(false);
+  const demoMode = override ?? me?.demoMode ?? true;
 
   if (!authenticated) {
     // Rendered but gated: clicking prompts wallet connect. Once signed in,
@@ -25,7 +28,7 @@ export function DemoToggle() {
 
   const toggle = async () => {
     const next = !demoMode;
-    setDemoModeState(next);
+    setOverride(next);
     setToggling(true);
     try {
       await api.setDemoMode(next);
@@ -34,7 +37,7 @@ export function DemoToggle() {
       // circles, packets, record). Reload so nothing stale stays on screen.
       window.location.reload();
     } catch {
-      setDemoModeState(demoMode); // revert on failure
+      setOverride(null); // revert to whatever the server says
       setToggling(false);
     }
   };
