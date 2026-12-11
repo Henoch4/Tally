@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, timeAgo, usd, useAsync } from "../api.ts";
-import { Avatar, CallChart, DeltaBadge, RiskBarProto, TokenBadge } from "../components/TallyUI.tsx";
+import { Avatar, CallChart, BottomSheet, DeltaBadge, RiskBarProto, TokenBadge } from "../components/TallyUI.tsx";
 import { Spinner } from "../components/ui.tsx";
 
 /* ---------------------------- real price chart ---------------------------- */
@@ -21,6 +21,7 @@ function CandlesChart({
   entry,
   target,
   invalidation,
+  onMarkTap,
 }: {
   mint: string;
   symbol: string;
@@ -29,6 +30,7 @@ function CandlesChart({
   entry: number;
   target: number | null;
   invalidation: number;
+  onMarkTap?: (idx: number, price: number, pct: number) => void;
 }) {
   const [frame, setFrame] = useState(DETAIL_TIMEFRAMES[1]!);
   const [retry, setRetry] = useState(0);
@@ -74,6 +76,7 @@ function CandlesChart({
           entry={entry}
           target={target}
           invalidation={invalidation}
+          onMarkTap={onMarkTap}
         />
       </div>
 
@@ -120,7 +123,16 @@ function CandlesChart({
 
 export default function CallDetail() {
   const { id } = useParams();
-  const { data, loading, error } = useAsync(() => api.call(id!), [id]);
+  const { data, loading, error, reload } = useAsync(() => api.call(id!), [id]);
+
+  /* ---------------------------- live chat state ---------------------------- */
+
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMark, setChatMark] = useState<{ idx: number; price: number; pct: number } | null>(
+    null,
+  );
+  const [chatInput, setChatInput] = useState("");
+  const [posting, setPosting] = useState(false);
 
   if (loading) return <Spinner label="Loading call" />;
   if (error || !data) {
@@ -144,6 +156,36 @@ export default function CallDetail() {
       : 0;
   const targetStr = call.targetPriceUsd ? usd(call.targetPriceUsd) : "Open";
   const targetLabel = call.targetPriceUsd ? `Target ${usd(call.targetPriceUsd)}` : "Target —";
+
+  // Chat messages are the call updates of kind "chat", newest last.
+  const chatMsgs = updates.filter((u) => u.kind === "chat");
+
+  const handleMarkTap = (idx: number, price: number, pct: number) => {
+    setChatMark({ idx, price, pct });
+    setChatOpen(true);
+  };
+
+  const postChatMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = chatInput.trim();
+    if (!text || posting) return;
+    setPosting(true);
+    try {
+      await api.postCallMessage(call.id, {
+        message: text,
+        priceAt: chatMark?.price,
+        kind: "chat",
+      });
+      setChatInput("");
+      setChatMark(null);
+      reload();
+    } catch (err) {
+      // Surface the error inline instead of a toast.
+      setChatInput(text);
+    } finally {
+      setPosting(false);
+    }
+  };
 
   return (
     <>
@@ -180,6 +222,7 @@ export default function CallDetail() {
             entry={call.entryPriceUsd}
             target={call.targetPriceUsd}
             invalidation={call.invalidationPriceUsd}
+            onMarkTap={handleMarkTap}
           />
         </div>
         <RiskBarProto
@@ -234,6 +277,57 @@ export default function CallDetail() {
           </li>
         ))}
       </ol>
+
+      {/* Live chat sheet, opened by tapping a chart mark. */}
+      <BottomSheet
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        title="Live chat"
+      >
+        {chatMark && (
+          <div style={{ padding: "0 16px 12px", borderBottom: "1px solid var(--color-ln)", marginBottom: 12 }}>
+            <p className="lbl" style={{ margin: 0 }}>Discussing this mark</p>
+            <p className="mu" style={{ margin: "2px 0 0" }}>
+              {usd(chatMark.price)}{" · "}
+              {chatMark.pct >= 0 ? "+" : "−"}{Math.abs(chatMark.pct).toFixed(1)}% from entry
+            </p>
+          </div>
+        )}
+        <div style={{ height: 160, overflowY: "auto", marginBottom: 12, padding: "0 16px" }}>
+          {chatMsgs.length === 0 ? (
+            <p className="mu" style={{ textAlign: "center", padding: "30px 0" }}>
+              No messages yet — say something.
+            </p>
+          ) : (
+            chatMsgs.map((m) => (
+              <div key={m.id} style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 11, marginBottom: 2 }}>
+                  <span className="mu">{timeAgo(m.createdAt)}</span>{" "}
+                  {m.priceAt != null && ` · ${usd(m.priceAt)}`}
+                </div>
+                <p className="mu" style={{ margin: 0 }}>{m.message}</p>
+              </div>
+            ))
+          )}
+        </div>
+        <form onSubmit={postChatMessage} style={{ padding: "0 16px 16px" }}>
+          <input
+            className="fld"
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="Type a message…"
+            disabled={posting}
+          />
+          <button
+            type="submit"
+            className="btn pu pr"
+            style={{ width: "100%", marginTop: 8, minHeight: 44 }}
+            disabled={posting || !chatInput.trim()}
+          >
+            {posting ? "Sending…" : "Send"}
+          </button>
+        </form>
+      </BottomSheet>
     </>
   );
 }

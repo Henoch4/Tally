@@ -392,6 +392,26 @@ export const api = {
     ),
   quote: (callId: string, usd: number) =>
     jsonFetch<any>(`/api/quote?callId=${callId}&usd=${usd}`),
+  postCallMessage: (callId: string, body: { message: string; priceAt?: number; kind?: string }) =>
+    jsonFetch<{
+      id: string;
+      callId: string;
+      kind: string;
+      message: string;
+      priceAt: number | null;
+      auto: boolean;
+      createdAt: number;
+      author: {
+        id: string;
+        handle: string;
+        displayName: string;
+        verified: boolean;
+        avatarUrl: string | null;
+      };
+    }>(`/api/calls/${callId}/messages`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 /* --------------------------------- hooks --------------------------------- */

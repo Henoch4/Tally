@@ -266,6 +266,7 @@ export function CallChart({
   target,
   invalidation,
   preview = false,
+  onMarkTap,
 }: {
   id: string;
   symbol: string;
@@ -285,12 +286,14 @@ export function CallChart({
   invalidation?: number;
   /** Decorative only: marketing surfaces with no call behind them. */
   preview?: boolean;
+  onMarkTap?: (idx: number, price: number, pct: number) => void;
 }) {
   const gradId = useId().replace(/:/g, "");
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [scrubPt, setScrubPt] = useState<{ x: number; y: number; pct: number; label: string } | null>(
     null,
   );
+  const [pressStart, setPressStart] = useState<{ x: number; y: number; idx: number } | null>(null);
 
   const up = plPct >= 0;
   const col = up ? "#2DD36F" : "#FF5468";
@@ -369,12 +372,15 @@ export function CallChart({
   }
   const entryPt = pts[Math.min(entryIdx, pts.length - 1)] ?? pts[0]!;
 
-  const handlePointer = (ev: React.PointerEvent<SVGSVGElement>) => {
-    if (!scrubbable || !svgRef.current) return;
+  const svgToVx = (clientX: number): number => {
+    if (!svgRef.current) return clientX;
     const rect = svgRef.current.getBoundingClientRect();
     const sc = Math.max(rect.width / width, rect.height / height);
     const vL = width - rect.width / sc;
-    const vx = (ev.clientX - rect.left) / sc + vL;
+    return (clientX - rect.left) / sc + vL;
+  };
+
+  const nearestPoint = (vx: number): { idx: number; dist: number } => {
     let bestIdx = 0;
     let bestDist = 1e9;
     pts.forEach((q, j) => {
@@ -384,15 +390,53 @@ export function CallChart({
         bestIdx = j;
       }
     });
-    const q = pts[bestIdx]!;
+    return { idx: bestIdx, dist: bestDist };
+  };
+
+  const markAt = (vx: number): { idx: number; price: number; pct: number } | null => {
+    const np = nearestPoint(vx);
+    if (np.dist > 24) return null;
+    const idx = np.idx;
+    const price = vals[idx] ?? 0;
     const first = vals[0] ?? 1;
-    const pc = ((vals[bestIdx] ?? first) - first) / first * 100;
+    return { idx, price, pct: ((price - first) / first) * 100 };
+  };
+
+  const handleDown = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!scrubbable || !svgRef.current) return;
+    setPressStart({ x: ev.clientX, y: ev.clientY, idx: nearestPoint(svgToVx(ev.clientX)).idx });
+    handleMove(ev);
+  };
+
+  const handleMove = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!scrubbable || !svgRef.current) return;
+    const vx = svgToVx(ev.clientX);
+    const m = markAt(vx);
+    if (!m) return;
+    const q = pts[m.idx]!;
     setScrubPt({
       x: q[0],
       y: q[1],
-      pct: pc,
+      pct: m.pct,
       label: `${vals.length} pts`,
     });
+  };
+
+  const handleUp = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!pressStart) {
+      setScrubPt(null);
+      return;
+    }
+    const dx = Math.abs(ev.clientX - pressStart.x);
+    const dy = Math.abs(ev.clientY - pressStart.y);
+    // A tap: little movement and a mark nearby. Fire the callback so the
+    // parent can open a live chat anchored to this mark.
+    if (dx < 12 && dy < 12 && onMarkTap) {
+      const m = markAt(svgToVx(ev.clientX));
+      if (m) onMarkTap(m.idx, m.price, m.pct);
+    }
+    setPressStart(null);
+    setScrubPt(null);
   };
 
   return (
@@ -403,11 +447,17 @@ export function CallChart({
         preserveAspectRatio="xMaxYMid slice"
         role="img"
         aria-label={`${symbol} price since call, ${up ? "up" : "down"} ${Math.abs(plPct).toFixed(1)} percent`}
-        onPointerMove={handlePointer}
-        onPointerDown={handlePointer}
-        onPointerLeave={() => scrubbable && setScrubPt(null)}
-        onPointerUp={() => scrubbable && setScrubPt(null)}
-        onPointerCancel={() => scrubbable && setScrubPt(null)}
+        onPointerMove={handleMove}
+        onPointerDown={handleDown}
+        onPointerLeave={() => {
+          setPressStart(null);
+          scrubbable && setScrubPt(null);
+        }}
+        onPointerUp={handleUp}
+        onPointerCancel={() => {
+          setPressStart(null);
+          scrubbable && setScrubPt(null);
+        }}
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">

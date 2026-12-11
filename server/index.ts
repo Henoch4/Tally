@@ -1532,6 +1532,59 @@ app.get("/api/candles/:mint", rateLimit("feed"), async (c) => {
   });
 });
 
+/* --------------------------------- call chat -------------------------------- */
+
+app.post(
+  "/api/calls/:id/messages",
+  rateLimit("general"),
+  async (c) => {
+    const me = requireIdentity(c);
+    if (!isIdentity(me)) return me;
+
+    const call = q.call(c.req.param("id"));
+    if (!call) return c.json({ error: "call not found" }, 404);
+    if (!canView(call, optionalIdentity(c) ?? anonIdentity())) {
+      return c.json({ error: "not visible to you" }, 403);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const message = String(body.message ?? "").trim();
+    if (!message) return c.json({ error: "message is required" }, 400);
+    if (message.length > 1000) return c.json({ error: "message too long" }, 400);
+
+    const priceAt = body.priceAt != null ? Number(body.priceAt) : null;
+    const kind = String(body.kind ?? "chat");
+
+    const now = Date.now();
+    cmd.insertUpdate.run(
+      rid("upd"),
+      call.id,
+      kind,
+      message,
+      priceAt ?? null,
+      0,
+      now,
+    );
+
+    return c.json({
+      id: `upd_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+      callId: call.id,
+      kind,
+      message,
+      priceAt: priceAt ?? null,
+      auto: false,
+      createdAt: now,
+      author: {
+        id: me.id,
+        handle: me.handle,
+        displayName: me.displayName,
+        verified: me.verified,
+        avatarUrl: me.avatarUrl ?? null,
+      },
+    });
+  },
+);
+
 /**
  * Sparklines for many mints at once. Reads only what is already stored, so it
  * is fast enough to poll while a cold instance fills its history in the
