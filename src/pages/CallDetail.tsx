@@ -134,6 +134,15 @@ export default function CallDetail() {
   const [chatInput, setChatInput] = useState("");
   const [posting, setPosting] = useState(false);
 
+  /* ---------------------------- buy state ---------------------------- */
+
+  const [buyOpen, setBuyOpen] = useState(false);
+  const [buyAmount, setBuyAmount] = useState("25");
+  const [buyQuote, setBuyQuote] = useState<{ deeplink: string | null; solPrice: number; usd: number; amountSol: number; error: string | null } | null>(
+    null,
+  );
+  const [buying, setBuying] = useState(false);
+
   if (loading) return <Spinner label="Loading call" />;
   if (error || !data) {
     return (
@@ -187,6 +196,30 @@ export default function CallDetail() {
     }
   };
 
+  const getQuote = async () => {
+    const usd = Number(buyAmount);
+    if (!usd || usd < 1 || usd > 1000) {
+      setBuyQuote({ deeplink: null, solPrice: 0, usd: 0, amountSol: 0, error: "Amount must be between $1 and $1,000" });
+      return;
+    }
+    setBuying(true);
+    setBuyQuote(null);
+    try {
+      const res: any = await api.quote(call.id, usd);
+      setBuyQuote({
+        deeplink: res.deeplink ?? null,
+        solPrice: res.solPrice ?? 0,
+        usd,
+        amountSol: res.amountSol ?? 0,
+        error: res.error ?? null,
+      });
+    } catch (err) {
+      setBuyQuote({ deeplink: null, solPrice: 0, usd: 0, amountSol: 0, error: err instanceof Error ? err.message : "Quote failed" });
+    } finally {
+      setBuying(false);
+    }
+  };
+
   return (
     <>
       <Link className="back" to="/feed">
@@ -203,6 +236,19 @@ export default function CallDetail() {
             <Avatar handle={author.handle} src={author.avatarUrl ?? null} size={20} /> @{author.handle} · {timeAgo(call.entryAt)}
           </Link>
         </div>
+      </div>
+
+      <div style={{ marginTop: 10, display: "flex", gap: 8, justifyContent: "center" }}>
+        <button
+          type="button"
+          className="btn btn-accent btn-lg"
+          onClick={() => {
+            setBuyAmount("25");
+            setBuyOpen(true);
+          }}
+        >
+          Buy {call.tokenSymbol}
+        </button>
       </div>
 
       <div className="card st" style={{ marginTop: 14 }}>
@@ -327,6 +373,68 @@ export default function CallDetail() {
             {posting ? "Sending…" : "Send"}
           </button>
         </form>
+      </BottomSheet>
+
+      {/* Buy sheet */}
+      <BottomSheet
+        open={buyOpen}
+        onClose={() => setBuyOpen(false)}
+        title={`Buy ${call.tokenSymbol}`}
+      >
+        <div style={{ padding: "0 16px 12px", borderBottom: "1px solid var(--color-ln)", marginBottom: 12 }}>
+          <p className="lbl" style={{ margin: 0 }}>Buy with SOL</p>
+          <p className="mu" style={{ margin: "2px 0 0" }}>
+            Jupiter swap — you approve in your wallet
+          </p>
+        </div>
+        <div style={{ padding: "0 16px 12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
+            <span className="mu" style={{ fontWeight: 700 }}>Amount</span>
+            <input
+              className="fld"
+              value={buyAmount}
+              onChange={(e) => setBuyAmount(e.target.value)}
+              placeholder="25"
+              style={{ flex: 1, minHeight: 44 }}
+            />
+            <span className="mu">USD</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ width: "100%", minHeight: 44, marginBottom: 12 }}
+            onClick={getQuote}
+            disabled={buying}
+          >
+            {buying ? "Getting quote…" : "Get quote"}
+          </button>
+          {buyQuote && buyQuote.error && (
+            <p className="mu" style={{ color: "#ff622e", fontSize: 12, marginBottom: 12 }}>
+              {buyQuote.error}
+            </p>
+          )}
+          {buyQuote && !buyQuote.error && buyQuote.deeplink && (
+            <>
+              <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+                <span className="mu">You'll receive</span>
+                <span className="mu" style={{ fontWeight: 800 }}>{buyQuote.amountSol.toFixed(4)} SOL</span>
+              </div>
+              <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+                <span className="mu">Price</span>
+                <span className="mu">${buyQuote.solPrice.toLocaleString()}</span>
+              </div>
+              <a
+                href={buyQuote.deeplink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-accent"
+                style={{ width: "100%", minHeight: 52 }}
+              >
+                Open in Jupiter
+              </a>
+            </>
+          )}
+        </div>
       </BottomSheet>
     </>
   );
