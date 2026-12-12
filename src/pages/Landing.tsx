@@ -1,29 +1,40 @@
-import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Avatar, CallChart, DeltaBadge, RiskBarProto, TallyLogo, TokenBadge } from "../components/TallyUI.tsx";
+import { TallyLogo } from "../components/TallyUI.tsx";
 import { DemoToggle } from "../components/DemoToggle.tsx";
 
-const MARKS: [number, number, number][] = [
-  [2, 6, -12],
-  [78, 4, 16],
-  [10, 48, 10],
-  [84, 52, -14],
-  [40, 78, 8],
-  [62, 86, -6],
+const NAV_LINKS = [
+  { to: "/feed", label: "Feed" },
+  { to: "/circles", label: "Circles" },
+  { to: "/packets", label: "Packets" },
+  { to: "/record", label: "Record" },
 ];
 
-const LB_PREVIEW: [string, number, number, [string, string], [string, string]][] = [
-  ["amara", 82, 14, ["JUP", "+18.2%"], ["ORCA", "+4.1%"]],
-  ["ngozi", 77, 11, ["ORCA", "+11.4%"], ["SOL", "+6.0%"]],
-  ["tobi", 64, 19, ["SOL", "+9.8%"], ["JUP", "+3.8%"]],
-  ["kunle", 51, 8, ["WIF", "+7.1%"], ["BONK", "−9.4%"]],
-];
-
-const REC_PREVIEW: [string, string, "Gain" | "Loss", string][] = [
-  ["JUP", "JUP fade 1.12", "Gain", "+18.2%"],
-  ["BONK", "BONK trim", "Loss", "−9.4%"],
-  ["ORCA", "ORCA fees", "Gain", "+4.1%"],
-  ["WIF", "WIF range", "Loss", "−12.7%"],
+const FEATURES = [
+  {
+    title: "Trade from anywhere.",
+    subtitle: "never lose a beat.",
+    body: "Open a trade on your phone, close it on your desktop — all in one app.",
+  },
+  {
+    title: "Never miss out again.",
+    subtitle: "the only social-first trading app",
+    body: "Discover traders, follow calls, and copy trades in real time.",
+  },
+  {
+    title: "Easy onboarding.",
+    subtitle: "create an account in an instant",
+    body: "Link your wallet in seconds. No complex setup, no seed phrases to manage.",
+  },
+  {
+    title: "Zero complexity.",
+    subtitle: "multichain, gas covered on solana",
+    body: "Trade across chains from one balance. Gas is covered — you just trade.",
+  },
+  {
+    title: "One click to buy.",
+    subtitle: "fund with apple pay",
+    body: "Apple Pay integration means you're trading in taps, not minutes.",
+  },
 ];
 
 export default function Landing({
@@ -33,191 +44,258 @@ export default function Landing({
   onOpenWallet: () => void;
   onReplaySplash: () => void;
 }) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("in");
-            io.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.15 },
-    );
-    el.querySelectorAll(".rv").forEach((node) => io.observe(node));
-    return () => io.disconnect();
-  }, []);
-
   return (
-    <div id="land" ref={rootRef}>
-      <div className="lnav">
-        <Link to="/" aria-label="Tally">
-          <TallyLogo size={40} />
-        </Link>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <Link className="btn sm dk" to="/feed">
-            Enter app
+    <div id="land">
+      {/* Navigation */}
+      <nav className="lnav">
+        <div className="nav-left">
+          <Link to="/" aria-label="Tally home">
+            <TallyLogo size={36} />
           </Link>
-          <DemoToggle />
+          <ul className="nav-list">
+            {NAV_LINKS.map((n) => (
+              <li key={n.to}>
+                <Link to={n.to} className="nav-link">
+                  {n.label}
+                </Link>
+              </li>
+            ))}
+            <li>
+              <a href="/help" className="nav-link nav-link-help">
+                Help Center
+              </a>
+            </li>
+          </ul>
         </div>
-      </div>
-
-      <section className="hero">
-        {MARKS.map((m, idx) => (
-          <div
-            key={idx}
-            className="mk"
-            style={{ left: `${m[0]}%`, top: `${m[1]}%`, "--r": `${m[2]}deg` } as React.CSSProperties}
-            aria-hidden="true"
+        <div className="nav-right">
+          <a
+            href="https://apps.apple.com/us/app/fomo-never-miss-out/id6741115427"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-sm btn-outline"
           >
-            <TallyLogo size={240} />
-          </div>
-        ))}
-        <span style={{ display: "block", animation: "pop .8s var(--ease) both" }}>
-          <TallyLogo size={96} />
-        </span>
-        <h1 className="wm wmh" aria-label="tally">
-          {["t", "a", "l", "l", "y"].map((ch, i) => (
-            <span key={ch + i} className="lt" style={{ "--i": i } as React.CSSProperties} aria-hidden="true">
-              {ch}
-            </span>
-          ))}
-        </h1>
-        <p className="tag1 st">Make your calls count.</p>
-        <Link className="btn st" to="/feed">
-          Enter Tally
-        </Link>
-        <button type="button" className="btn dk st" onClick={onOpenWallet}>
-          Connect wallet
-        </button>
-        <p className="mu st" style={{ fontSize: 14 }}>
-          Solana · Devnet · Non-custodial
-        </p>
-      </section>
-
-      <section className="feat">
-        <h2 className="big2">Call it. Prove it.</h2>
-        <div className="fg">
-          <div className="rv">
-            <h3>Post before the trade</h3>
-            <p className="s">Thesis, target and the line where you’re wrong.</p>
-            <div className="frm">
-              <div className="post">
-                <div className="ph">
-                  <Avatar handle="amara" size={40} />
-                  <div>
-                    <b>@amara</b> <span className="mu">posted a call</span>
-                  </div>
-                  <span className="mu ago">5m</span>
-                </div>
-                <div className="tr">
-                  <TokenBadge symbol="SOL" size={36} />
-                  <div>
-                    <b>SOL</b>
-                    <small className="mu">Target 210</small>
-                  </div>
-                  <DeltaBadge pl={6.2} />
-                </div>
-                <CallChart
-                  id="preview-sol"
-                  symbol="SOL"
-                  plPct={6.2}
-                  targetLabel="Target 210"
-                  preview
-                />
-                <p className="th">SOL holds the 142 shelf and retests 210 before the January unlock.</p>
-                <div className="tags">
-                  <span>14 Jan</span>
-                  <span>Invalid: Close below 142</span>
-                  <span>1–2% of book</span>
-                </div>
-                <RiskBarProto entry={155} current={165} stop={142} target={210} />
-              </div>
-            </div>
-          </div>
-
-          <div className="rv">
-            <h3>Follow people who keep score</h3>
-            <p className="s">Leaderboards ranked by conviction, not noise.</p>
-            <div className="frm">
-              <div className="card" style={{ padding: "6px 16px" }}>
-                {LB_PREVIEW.map((r, i) => (
-                  <div key={r[0]} className="lb">
-                    <span className={`rk ${i < 3 ? `m${i + 1}` : ""}`}>{i + 1}</span>
-                    <Avatar handle={r[0]} size={44} />
-                    <div>
-                      <b>@{r[0]}</b>
-                      <small className="mu" style={{ display: "block" }}>
-                        {r[2]} calls
-                      </small>
-                    </div>
-                    <div className="sc">{r[1]}</div>
-                    <div className="cs">
-                      {[r[3], r[4]].map((x) => (
-                        <span key={x[0]}>
-                          <TokenBadge symbol={x[0]} size={20} />
-                          {x[0]}{" "}
-                          <b className={x[1][0] === "+" ? "g" : "l"}>
-                            {x[1][0] === "+" ? "▲" : "▼"} {x[1].slice(1)}
-                          </b>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="rv">
-            <h3>Losses count too</h3>
-            <p className="s">Every call stays on your record, win or lose.</p>
-            <div className="frm">
-              <div className="card" style={{ padding: "6px 16px" }}>
-                {REC_PREVIEW.map((r) => (
-                  <div key={r[1]} className="row2">
-                    <TokenBadge symbol={r[0]} size={36} />
-                    <div>
-                      <b>{r[1]}</b>
-                      <small className="mu" style={{ display: "block" }}>
-                        Closed
-                      </small>
-                    </div>
-                    <div className={`r ${r[2] === "Gain" ? "g" : "l"}`}>
-                      {r[2] === "Gain" ? "▲" : "▼"} {r[3].slice(1)}
-                      <small className="mu" style={{ display: "block", fontSize: 11 }}>
-                        {r[2]}
-                      </small>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="endc">
-        <TallyLogo size={72} />
-        <h2 className="wm">Put it on the record.</h2>
-        <Link className="btn" to="/feed">
-          Enter Tally
-        </Link>
-        <p style={{ marginTop: 18 }}>
+            Download on the App Store
+          </a>
+          <a
+            href="https://play.google.com/store/apps/details?id=family.fomo.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-sm btn-outline"
+          >
+            Get it on Google Play
+          </a>
           <button
             type="button"
-            className="mu"
-            onClick={onReplaySplash}
-            style={{ background: "none", border: 0, cursor: "pointer", minHeight: 44, textDecoration: "underline" }}
+            className="btn btn-accent"
+            onClick={onOpenWallet}
           >
-            Replay intro
+            Login
           </button>
-        </p>
+        </div>
+      </nav>
+
+      {/* Hero */}
+      <section className="hero">
+        <div className="hero-eyebrow">where traders become legends.</div>
+        <h1 className="hero-title">From crypto to perps, trade any asset in seconds.</h1>
+        <div className="hero-actions">
+          <a href="/download" className="btn btn-accent btn-large">
+            Download app
+          </a>
+          <button type="button" className="btn btn-outline btn-large" onClick={onOpenWallet}>
+            Start trading
+          </button>
+        </div>
+        <p className="hero-note">Solana · Devnet · Non-custodial</p>
+      </section>
+
+      {/* Trade from anywhere */}
+      <section className="feature-row">
+        <div className="feature-text">
+          <h2 className="feature-heading">trade from anywhere.</h2>
+          <p className="feature-sub">never lose a beat.</p>
+          <p className="feature-body">
+            Open a trade on your phone, close it on your desktop — all in one app.
+          </p>
+        </div>
+        <div className="feature-visual">
+          <div className="feature-card">
+            <div className="feature-card-inner">
+              <div className="feature-card-header">
+                <span className="feature-badge">WEB</span>
+              </div>
+              <div className="feature-card-body">
+                <h3>BONK to $0.00000248</h3>
+                <p className="feature-card-text">@frontier · 2m ago</p>
+                <div className="feature-card-chart">
+                  <svg width="200" height="80" viewBox="0 0 200 80">
+                    <path d="M10 40 Q50 20 90 40 T170 40" stroke="var(--color-accent-primary)" strokeWidth="3" fill="none" />
+                    <circle cx="170" cy="40" r="4" fill="var(--color-accent-primary)" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Never miss out again */}
+      <section className="feature-row feature-row-reverse">
+        <div className="feature-text">
+          <h2 className="feature-heading">never miss out again</h2>
+          <p className="feature-sub">the only social-first trading app</p>
+        </div>
+        <div className="feature-visual">
+          <div className="feature-card">
+            <div className="feature-card-inner">
+              <div className="feature-card-header">
+                <span className="feature-badge">FEED</span>
+              </div>
+              <div className="feature-card-body">
+                <h3>Discover and follow top traders</h3>
+                <p className="feature-card-text">See who's buying what, when they buy it.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Leaderboard */}
+      <section className="feature-section">
+        <div className="section-header">
+          <div className="section-badge">LEADERBOARD</div>
+          <h2 className="section-title">become a legend, top the leaderboard</h2>
+        </div>
+        <div className="leaderboard-preview">
+          {["frontier", "quietalpha", "nix", "solkite", "mev_mia"].map((h, i) => (
+            <div key={h} className="leaderboard-row">
+              <span className="leaderboard-rank">{i + 1}</span>
+              <div className="leaderboard-avatar">
+                <span className="av" style={{ width: 44, height: 44, fontSize: 18 }}>
+                  {(h[0]?.toUpperCase() ?? "")}{(h[1]?.toUpperCase() ?? "")}
+                </span>
+              </div>
+              <div className="leaderboard-info">
+                <span className="leaderboard-handle">@{h}</span>
+                <span className="leaderboard-calls">12 calls · 84% win rate</span>
+              </div>
+              <span className="leaderboard-score">9,842</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Feed */}
+      <section className="feature-section">
+        <div className="section-header">
+          <div className="section-badge">FEED</div>
+          <h2 className="section-title">discover and follow top traders</h2>
+        </div>
+        <div className="feed-preview">
+          <div className="feed-card">
+            <div className="feed-header">
+              <span className="feed-avatar av" style={{ width: 32, height: 32, fontSize: 14 }}>
+                F
+              </span>
+              <div className="feed-meta">
+                <span className="feed-user">@frontier</span>
+                <span className="feed-time">2m ago</span>
+              </div>
+            </div>
+            <div className="feed-body">
+              <div className="feed-token">
+                <span className="feed-token-symbol">BONK</span>
+                <span className="feed-token-target">to $0.00000248</span>
+              </div>
+              <div className="feed-thesis">
+                BONK holds the 142 shelf and retests 210 before the January unlock.
+              </div>
+              <div className="feed-chart">
+                <svg width="100%" height="60" viewBox="0 0 200 60">
+                  <path d="M10 30 Q50 10 90 30 T190 30" stroke="var(--color-accent-primary)" strokeWidth="2.5" fill="none" />
+                  <circle cx="190" cy="30" r="3" fill="var(--color-accent-primary)" />
+                </svg>
+              </div>
+            </div>
+            <div className="feed-footer">
+              <span className="feed-pl">+12.4%</span>
+              <span className="feed-size">1–2% of book</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Alerts */}
+      <section className="feature-section feature-section-alt">
+        <div className="section-header">
+          <div className="section-badge">ALERTS</div>
+          <h2 className="section-title">real time notifications for what the best are buying</h2>
+        </div>
+        <div className="alerts-preview">
+          <div className="alert-card">
+            <span className="alert-badge">BUY</span>
+            <div className="alert-body">
+              <span className="alert-user">@quietalpha</span>
+              <span className="alert-text">just bought $SOL at $186.40</span>
+            </div>
+            <span className="alert-time">just now</span>
+          </div>
+          <div className="alert-card">
+            <span className="alert-badge">SELL</span>
+            <div className="alert-body">
+              <span className="alert-user">@nix</span>
+              <span className="alert-text">just sold $JUP at $1.23</span>
+            </div>
+            <span className="alert-time">5m ago</span>
+          </div>
+        </div>
+      </section>
+
+      {/* Easy onboarding */}
+      <section className="feature-section">
+        <div className="section-header">
+          <div className="section-badge">EASY ONBOARDING</div>
+          <h2 className="section-title">create an account in an instant</h2>
+        </div>
+        <div className="feature-body-text">
+          Link your wallet in seconds. No complex setup, no seed phrases to manage.
+        </div>
+      </section>
+
+      {/* Zero complexity */}
+      <section className="feature-section feature-section-alt">
+        <div className="section-header">
+          <div className="section-badge">ZERO COMPLEXITY</div>
+          <h2 className="section-title">multichain, gas covered on solana</h2>
+        </div>
+        <div className="feature-body-text">
+          Trade across chains from one balance. Gas is covered — you just trade.
+        </div>
+      </section>
+
+      {/* One click to buy */}
+      <section className="feature-section">
+        <div className="section-header">
+          <div className="section-badge">ONE CLICK TO BUY</div>
+          <h2 className="section-title">fund with apple pay</h2>
+        </div>
+        <div className="feature-body-text">
+          Apple Pay integration means you're trading in taps, not minutes.
+        </div>
+      </section>
+
+      {/* CTA */}
+      <section className="hero-cta">
+        <h2 className="hero-cta-title">a trading app for the rest of us</h2>
+        <p className="hero-cta-sub">join 4,000,000+ users making their name on fomo</p>
+        <div className="hero-cta-actions">
+          <a href="/download" className="btn btn-accent btn-large">
+            Download app
+          </a>
+          <button type="button" className="btn btn-outline btn-large" onClick={onOpenWallet}>
+            Start trading
+          </button>
+        </div>
       </section>
     </div>
   );
