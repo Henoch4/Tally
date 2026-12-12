@@ -220,6 +220,22 @@ export default function CallDetail() {
     }
   };
 
+  const reportBuy = async () => {
+    const usd = Number(buyAmount);
+    if (!usd || usd <= 0) return;
+    setBuying(true);
+    try {
+      await api.buy(call.id, usd);
+      setBuyOpen(false);
+      setBuyQuote(null);
+      reload();
+    } catch (err) {
+      setBuyQuote({ deeplink: null, solPrice: 0, usd: 0, amountSol: 0, error: err instanceof Error ? err.message : "Buy report failed" });
+    } finally {
+      setBuying(false);
+    }
+  };
+
   return (
     <>
       <Link className="back" to="/feed">
@@ -314,7 +330,7 @@ export default function CallDetail() {
           <small>Required</small>
         </li>
         {updates.map((u) => (
-          <li key={u.id} className={u.kind === "invalidation" ? "x" : u.kind === "target" ? "t" : ""}>
+          <li key={u.id} className={u.kind === "invalidation" ? "x" : u.kind === "target" ? "t" : u.kind === "buy" ? "b" : ""}>
             <b>{u.message}</b>
             <small>
               {timeAgo(u.createdAt)}
@@ -432,6 +448,15 @@ export default function CallDetail() {
               >
                 Open in Jupiter
               </a>
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ width: "100%", minHeight: 52, marginTop: 8 }}
+                onClick={reportBuy}
+                disabled={buying}
+              >
+                {buying ? "Reporting…" : "Report buy on Tally"}
+              </button>
             </>
           )}
         </div>

@@ -412,6 +412,26 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  buy: (callId: string, usd: number) =>
+    jsonFetch<{
+      id: string;
+      callId: string;
+      kind: string;
+      message: string;
+      priceAt: number | null;
+      auto: boolean;
+      createdAt: number;
+      author: {
+        id: string;
+        handle: string;
+        displayName: string;
+        verified: boolean;
+        avatarUrl: string | null;
+      };
+    }>(`/api/calls/${callId}/buy`, {
+      method: "POST",
+      body: JSON.stringify({ usd }),
+    }),
   notifications: (unreadOnly = false) =>
     jsonFetch<{
       items: {

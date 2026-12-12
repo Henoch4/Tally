@@ -1422,6 +1422,51 @@ app.post("/api/notifications/read-all", rateLimit("general"), async (c) => {
   return c.json({ ok: true, changed: (result.changes ?? 0) > 0 });
 });
 
+app.post("/api/calls/:id/buy", rateLimit("general"), async (c) => {
+  const me = requireIdentity(c);
+  if (!isIdentity(me)) return me;
+
+  const call = q.call(c.req.param("id"));
+  if (!call) return c.json({ error: "call not found" }, 404);
+  if (!canView(call, optionalIdentity(c) ?? anonIdentity())) {
+    return c.json({ error: "not visible to you" }, 403);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const usd = Number(body.usd ?? 0);
+  if (!usd || usd <= 0) return c.json({ error: "invalid amount" }, 400);
+
+  const now = Date.now();
+  const message = `Bought ${usd} of ${call.tokenSymbol} at $${call.currentPriceUsd?.toPrecision(4) ?? "?"}`;
+
+  cmd.insertUpdate.run(
+    `upd_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+    call.id,
+    "buy",
+    message,
+    call.currentPriceUsd ?? null,
+    0,
+    now,
+  );
+
+  return c.json({
+    id: `upd_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+    callId: call.id,
+    kind: "buy",
+    message,
+    priceAt: call.currentPriceUsd ?? null,
+    auto: false,
+    createdAt: now,
+    author: {
+      id: me.id,
+      handle: me.handle,
+      displayName: me.displayName,
+      verified: me.verified,
+      avatarUrl: me.avatarUrl ?? null,
+    },
+  });
+});
+
 /* --------------------------------- wallets -------------------------------- */
 
 app.post("/api/wallets/nonce", rateLimit("walletNonce"), async (c) => {

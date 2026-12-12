@@ -214,6 +214,9 @@
   .trail li.t::after {
     background: var(--color-gn);
   }
+  .trail li.b::after {
+    background: var(--color-accent-primary);
+  }
   .trail small {
     display: block;
     color: var(--color-mu);
