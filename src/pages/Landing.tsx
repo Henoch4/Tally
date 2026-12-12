@@ -40,22 +40,6 @@ export default function Landing({
           </ul>
         </div>
         <div className="nav-right">
-          <a
-            href="https://apps.apple.com/us/app/fomo-never-miss-out/id6741115427"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-sm btn-outline"
-          >
-            Download on the App Store
-          </a>
-          <a
-            href="https://play.google.com/store/apps/details?id=family.fomo.app"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-sm btn-outline"
-          >
-            Get it on Google Play
-          </a>
           <button
             type="button"
             className="btn btn-accent"
