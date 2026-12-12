@@ -9,34 +9,6 @@ const NAV_LINKS = [
   { to: "/record", label: "Record" },
 ];
 
-const FEATURES = [
-  {
-    title: "Trade from anywhere.",
-    subtitle: "never lose a beat.",
-    body: "Open a trade on your phone, close it on your desktop — all in one app.",
-  },
-  {
-    title: "Never miss out again.",
-    subtitle: "the only social-first trading app",
-    body: "Discover traders, follow calls, and copy trades in real time.",
-  },
-  {
-    title: "Easy onboarding.",
-    subtitle: "create an account in an instant",
-    body: "Link your wallet in seconds. No complex setup, no seed phrases to manage.",
-  },
-  {
-    title: "Zero complexity.",
-    subtitle: "multichain, gas covered on solana",
-    body: "Trade across chains from one balance. Gas is covered — you just trade.",
-  },
-  {
-    title: "One click to buy.",
-    subtitle: "fund with apple pay",
-    body: "Apple Pay integration means you're trading in taps, not minutes.",
-  },
-];
-
 export default function Landing({
   onOpenWallet,
   onReplaySplash,
