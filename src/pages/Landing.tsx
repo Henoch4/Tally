@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { TallyLogo } from "../components/TallyUI.tsx";
 import { DemoToggle } from "../components/DemoToggle.tsx";
+import HeroBackground from "../components/HeroBackground.tsx";
 
 const NAV_LINKS = [
   { to: "/feed", label: "Feed" },
@@ -51,7 +52,8 @@ export default function Landing({
       </nav>
 
       {/* Hero */}
-      <section className="hero">
+      <section className="hero relative">
+        <HeroBackground />
         <div className="hero-eyebrow">where traders become legends.</div>
         <h1 className="hero-title">From crypto to perps, trade any asset in seconds.</h1>
         <div className="hero-actions">
